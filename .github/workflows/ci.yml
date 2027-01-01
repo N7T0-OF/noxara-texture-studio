@@ -1,0 +1,56 @@
+name: Tests et site
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'ci-${{ github.ref }}', cancel-in-progress: true }
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: dist }
+
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: chromium, os: ubuntu-latest, install: chromium, args: '--project=chromium --project=phone' }
+          - { name: firefox, os: ubuntu-latest, install: firefox, args: '--project=firefox' }
+          - { name: webkit, os: ubuntu-latest, install: webkit, args: '--project=webkit' }
+          - { name: ipad, os: ubuntu-latest, install: webkit, args: '--project=ipad --project=ipad-portrait' }
+          - { name: edge, os: windows-latest, install: msedge, args: '--project=edge', edge: '1' }
+    name: e2e ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    env: { EDGE: '${{ matrix.edge }}' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.install }}
+        if: ${{ !matrix.edge }}
+      - run: npm run build
+      - run: npx playwright test ${{ matrix.args }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: 'playwright-${{ matrix.name }}', path: playwright-report }
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [build, e2e]
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,104 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { DEFAULT_BRUSHES, type Brush } from '../core/brush';
+import type { SelMode } from '../core/ops';
+import type { Dir } from '../core/model';
+
+export type Tool = 'brush' | 'eraser' | 'select' | 'picker' | 'fill' | 'gradient' | 'move' | 'transform' | 'hand' | 'zoom';
+export type ViewMode = '2d' | '3d' | 'split';
+export type PanelTab = 'layers' | 'library' | 'props' | 'history';
+export interface Toast { id: number; text: string; kind: 'info' | 'error' | 'ok'; action?: { label: string; run: () => void } }
+
+interface State {
+  screen: 'home' | 'editor';
+  /** Compteurs : les composants s'y abonnent, les données lourdes restent dans le moteur. */
+  rev: { docs: number; library: number; model: number; sel: number; history: number; frame: number };
+  saving: 'saved' | 'dirty' | 'saving' | 'error';
+  toasts: Toast[];
+  busy: { text: string; progress?: number } | null;
+  dialog: string | null;
+  dialogData: unknown;
+
+  tool: Tool;
+  view: ViewMode;
+  compare: boolean;
+  playing: boolean;
+  activeFace: number | null;
+  mode3d: 'paint' | 'orbit';
+  panelOpen: boolean;
+  tab: PanelTab;
+  brushOpen: boolean;
+  colorOpen: boolean;
+
+  // Préférences conservées d'une session à l'autre.
+  primary: string;
+  secondary: string;
+  recent: string[];
+  palette: string[];
+  brushes: Brush[];
+  brushId: string;
+  eraserId: string;
+  selShape: 'rect' | 'lasso' | 'wand';
+  selMode: SelMode;
+  tolerance: number;
+  contiguous: boolean;
+  sampleAll: boolean;
+  gradKind: 'linear' | 'radial';
+  gradTo: 'secondary' | 'transparent';
+  gradDither: boolean;
+  wrapMove: boolean;
+  symX: boolean;
+  symY: boolean;
+  grid: boolean;
+  tile: boolean;
+  fullStrip: boolean;
+  tint: boolean;
+  shade: boolean;
+  outer: 'show' | 'paint' | 'hide';
+  ortho: boolean;
+  pip: boolean;
+  fingerDraws: 'auto' | 'always' | 'never';
+  penSeen: boolean;
+  pressureCurve: number;
+  panelWidth: number;
+  panelFloat: { x: number; y: number } | null;
+  leftHanded: boolean;
+  snapshots: boolean;
+  set: (p: Partial<State>) => void;
+}
+const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'panelFloat', 'leftHanded', 'snapshots', 'view', 'panelOpen'] as const;
+
+export const useApp = create<State>()(persist((set) => ({
+  screen: 'home', rev: { docs: 0, library: 0, model: 0, sel: 0, history: 0, frame: 0 }, saving: 'saved', toasts: [], busy: null, dialog: null, dialogData: null,
+  tool: 'brush', view: 'split', compare: false, playing: false, activeFace: null, mode3d: 'paint', panelOpen: true, tab: 'layers', brushOpen: false, colorOpen: false,
+  primary: '#6b8e3d', secondary: '#3a2a1c', recent: [], palette: [],
+  brushes: DEFAULT_BRUSHES, brushId: 'pixel', eraserId: 'pixel', selShape: 'rect', selMode: 'replace', tolerance: 0.05, contiguous: true, sampleAll: true,
+  gradKind: 'linear', gradTo: 'secondary', gradDither: false, wrapMove: false, symX: false, symY: false, grid: true, tile: false, fullStrip: false, tint: true, shade: true, outer: 'show', ortho: false, pip: true,
+  fingerDraws: 'auto', penSeen: false, pressureCurve: 1, panelWidth: 320, panelFloat: null, leftHanded: false, snapshots: false,
+  set: (p) => set(p),
+}), {
+  name: 'nxts-prefs', version: 1,
+  partialize: (s) => Object.fromEntries(PERSIST.map((k) => [k, s[k]])) as unknown as State,
+  merge: (p, c) => {
+    const s = { ...c, ...(p as Partial<State>) };
+    // Les pinceaux intégrés ajoutés par une mise à jour doivent apparaître chez les anciens utilisateurs.
+    s.brushes = [...DEFAULT_BRUSHES.map((d) => s.brushes.find((b) => b.id === d.id) ?? d), ...s.brushes.filter((b) => !b.builtin)];
+    return s;
+  },
+}));
+
+export const app = () => useApp.getState();
+export const setApp = (p: Partial<State>) => useApp.setState(p);
+export const bump = (...k: (keyof State['rev'])[]) => useApp.setState((s) => { const rev = { ...s.rev }; for (const i of k) rev[i]++; return { rev }; });
+let tid = 1;
+export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
+  const id = tid++;
+  useApp.setState((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-2), { id, text, kind, action }] }));
+  setTimeout(() => useApp.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), action ? 7000 : kind === 'error' ? 6000 : 3200);
+}
+export const openDialog = (dialog: string, data: unknown = null) => setApp({ dialog, dialogData: data });
+export const closeDialog = () => setApp({ dialog: null, dialogData: null });
+export const curBrush = (s = app()): Brush => s.brushes.find((b) => b.id === (s.tool === 'eraser' ? s.eraserId : s.brushId)) ?? s.brushes[0];
+export function patchBrush(p: Partial<Brush>) { const b = curBrush(); setApp({ brushes: app().brushes.map((x) => (x.id === b.id ? { ...x, ...p } : x)) }); }
+export function useColor(hex: string) { setApp({ recent: [hex, ...app().recent.filter((c) => c !== hex)].slice(0, 20) }); }
+export type FaceRef = { dir: Dir; quad: number };

@@ -1,0 +1,318 @@
+import { writeAnim } from '../core/animation';
+import { checkSize, resizeBuf } from '../core/ops';
+import { encodePNG, decodePNG, isPng, pngSize } from '../core/png';
+import { buildMcmeta, checkJson, checkModel, checkPath, packRoot, readMcmeta, slug, type Issue } from '../core/pack';
+import { fullRect, newBuf, uid, type Buf } from '../core/pixels';
+import { addLayer, compositeRect, type Layer, type TexDoc } from '../core/layers';
+import type { ModelJson } from '../core/model';
+import { MANIFEST, usableVersions, type McVersion, type PackFormat, type VanillaIndex } from '../core/vanilla';
+import { safePath, text, utf8, ZipReader, ZipWriter } from '../core/zip';
+import type { Job } from '../worker/vanilla.worker';
+import { db, type FileRec, type ProjectRec } from './db';
+import { engine } from './engine';
+import { app, setApp } from './store';
+import { drawThumb } from '../ui/thumbs';
+
+const pause = () => new Promise<void>((r) => setTimeout(r));
+export function download(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// --- Versions Vanilla ---
+let manifest: { versions: McVersion[] } | null = null;
+export async function listVersions(snapshots: boolean): Promise<McVersion[]> {
+  if (!manifest) {
+    try {
+      const r = await fetch(MANIFEST);
+      if (!r.ok) throw new Error(String(r.status));
+      manifest = await r.json();
+      void db.set('manifest', { versions: usableVersions(manifest!, true) });
+    } catch (e) {
+      manifest = (await db.get<{ versions: McVersion[] }>('manifest')) ?? null; // hors ligne : dernière liste connue
+      if (!manifest) throw e;
+    }
+  }
+  return usableVersions(manifest!, snapshots);
+}
+function runJob(job: Job): Promise<VanillaIndex> {
+  return new Promise((ok, ko) => {
+    const w = new Worker(new URL('../worker/vanilla.worker.ts', import.meta.url), { type: 'module' });
+    w.onerror = (e) => { w.terminate(); ko(new Error(e.message || 'Le traitement a échoué.')); };
+    w.onmessage = async ({ data }) => {
+      if (data.error) { w.terminate(); ko(new Error(data.error)); }
+      else if (data.done) { w.terminate(); try { await db.putVanilla(data.index, data.bin); ok(data.index); } catch (e) { ko(e as Error); } }
+      else setApp({ busy: { text: data.text, progress: data.progress } });
+    };
+    w.postMessage(job);
+  });
+}
+async function withBusy<T>(text: string, f: () => Promise<T>): Promise<T> { setApp({ busy: { text } }); try { return await f(); } finally { setApp({ busy: null }); } }
+export async function installVersion(id: string): Promise<VanillaIndex> {
+  const have = (await db.vanilla(id))?.index;
+  if (have) return have;
+  const v = (await listVersions(true)).find((k) => k.id === id);
+  if (!v) throw new Error(`Version ${id} introuvable dans le manifeste officiel.`);
+  return withBusy('Téléchargement depuis Mojang…', () => runJob({ kind: 'download', id, url: v.url }));
+}
+export const installArchive = (file: File, id: string) => withBusy('Lecture de l’archive…', () => runJob({ kind: 'archive', id, blob: file }));
+export const installFolder = (files: PickedFile[], id: string) => withBusy('Lecture du dossier…', () => {
+  const root = packRoot(files.map((f) => f.path));
+  return runJob({ kind: 'folder', id, files: files.filter((f) => f.path.startsWith(root)).map((f) => ({ path: f.path.slice(root.length), file: f.file })) });
+});
+/** Devine la version d'un .jar d'après son version.json, sinon d'après son nom. */
+export async function archiveVersion(file: File): Promise<string> {
+  try { const z = await ZipReader.open(file), v = await z.read('version.json'); if (v) return JSON.parse(text(v)).id; } catch { /* pas un client */ }
+  return file.name.replace(/\.(jar|zip)$/i, '');
+}
+
+// --- Projets ---
+export async function createProject(name: string, description: string, v: VanillaIndex | null, fallback?: { id: string; format: PackFormat }): Promise<string> {
+  const now = Date.now();
+  const rec: ProjectRec = { id: uid(), name: name.trim() || 'Sans titre', description, version: v?.id ?? fallback?.id ?? '', format: v?.format ?? fallback?.format ?? { major: 34, minor: 0 }, createdAt: now, updatedAt: now, open: [], states: {}, tags: {} };
+  await db.putProject(rec);
+  void navigator.storage?.persist?.();
+  return rec.id;
+}
+export async function duplicateProject(id: string) {
+  const p = await db.project(id);
+  if (p) await db.duplicateProject(id, { ...p, id: uid(), name: `${p.name} (copie)`, createdAt: Date.now(), updatedAt: Date.now() });
+}
+export async function setProjectVersion(v: VanillaIndex) {
+  const rec = engine.rec!;
+  await engine.flush();
+  await db.putProject({ ...rec, version: v.id, format: v.format });
+  await engine.open(rec.id);
+}
+
+// --- Format .nxts : une archive ZIP (JSON + PNG) lisible par n'importe quel outil ---
+const NXTS = 1;
+export async function exportProject(id: string) {
+  const rec = await db.project(id);
+  if (!rec) return;
+  await withBusy('Préparation du projet…', async () => {
+    const z = new ZipWriter(), docs: unknown[] = [];
+    const { icon, ...meta } = rec;
+    for (const p of await db.docPaths(id)) {
+      const d = (await db.doc(id, p))!;
+      for (const l of d.layers) for (const b of [l.buf, l.mask]) if (b) z.add(`layers/${b.id}.png`, encodePNG(b));
+      docs.push({ ...d, layers: d.layers.map((l) => ({ ...l, buf: l.buf?.id, mask: l.mask?.id })) });
+      await pause();
+    }
+    const own: string[] = [];
+    await db.eachFile(id, (f) => { z.add(`files/${f.path}`, f.data); if (f.own) own.push(f.path); });
+    if (icon) z.add('icon.png', icon);
+    z.add('nxts.json', utf8(JSON.stringify({ format: NXTS, app: 'Noxara Texture Studio', project: meta, docs, own })));
+    download(z.end(), `${slug(rec.name)}.nxts`);
+  });
+}
+export async function importProject(file: Blob): Promise<string> {
+  return withBusy('Ouverture du projet…', async () => {
+    const z = await ZipReader.open(file), head = await z.read('nxts.json');
+    if (!head) throw new Error('Ce fichier n’est pas un projet Noxara Texture Studio.');
+    const j = JSON.parse(text(head)) as { format: number; project: ProjectRec; docs: (Omit<TexDoc, 'layers'> & { layers: (Omit<Layer, 'buf' | 'mask'> & { buf?: string; mask?: string })[] })[]; own: string[] };
+    if (j.format > NXTS) throw new Error('Ce projet vient d’une version plus récente de l’application. Rechargez la page pour la mettre à jour.');
+    const rec: ProjectRec = { ...j.project, id: uid(), updatedAt: Date.now(), icon: (await z.read('icon.png')) ?? undefined };
+    const own = new Set(j.own);
+    let batch: FileRec[] = [];
+    for (const p of z.entries.keys()) if (p.startsWith('files/')) {
+      const data = (await z.read(p))!, path = p.slice(6), s = pngSize(data);
+      batch.push({ project: rec.id, path, data, w: s?.w, h: s?.h, own: own.has(path) });
+      if (batch.length >= 200) { await db.putFiles(batch); batch = []; }
+    }
+    if (batch.length) await db.putFiles(batch);
+    for (const d of j.docs) {
+      const layers: Layer[] = [];
+      const buf = async (id?: string) => { const b = id && (await z.read(`layers/${id}.png`)); return b ? decodePNG(b) : undefined; };
+      for (const l of d.layers) layers.push({ ...l, buf: l.type === 'raster' ? (await buf(l.buf)) ?? newBuf(d.w, d.h) : undefined, mask: (await buf(l.mask)) ?? null });
+      await db.putDocs(rec, [{ ...d, layers, editMask: false }], new Map());
+    }
+    await db.putProject(rec);
+    return rec.id;
+  });
+}
+
+// --- Import de packs, d'images et de dossiers ---
+export interface PickedFile { path: string; file: File }
+export function pickFiles(opts: { accept?: string; folder?: boolean; multiple?: boolean }): Promise<PickedFile[]> {
+  return new Promise((ok) => {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.multiple = opts.multiple ?? true;
+    if (opts.accept) i.accept = opts.accept;
+    if (opts.folder) i.webkitdirectory = true;
+    i.style.display = 'none';
+    i.dataset.testid = 'file-input';
+    document.body.append(i);
+    const end = (r: PickedFile[]) => { i.remove(); ok(r); };
+    i.onchange = () => end([...(i.files ?? [])].map((file) => ({ path: file.webkitRelativePath || file.name, file })));
+    i.oncancel = () => end([]);
+    i.click();
+  });
+}
+/** Fichiers et dossiers glissés sur la page. */
+export async function droppedFiles(dt: DataTransfer): Promise<PickedFile[]> {
+  const out: PickedFile[] = [];
+  const walk = async (e: FileSystemEntry): Promise<void> => {
+    if (e.isFile) { const file = await new Promise<File>((ok, ko) => (e as FileSystemFileEntry).file(ok, ko)); out.push({ path: e.fullPath.replace(/^\//, ''), file }); return; }
+    const r = (e as FileSystemDirectoryEntry).createReader();
+    for (;;) { const l = await new Promise<FileSystemEntry[]>((ok, ko) => r.readEntries(ok, ko)); if (!l.length) break; for (const k of l) await walk(k); }
+  };
+  const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => !!e);
+  if (!entries.length) return [...dt.files].map((file) => ({ path: file.name, file }));
+  for (const e of entries) await walk(e);
+  return out;
+}
+export type Decision = 'replace' | 'skip' | 'duplicate' | 'layer';
+export interface ImportItem { path: string; size: number; conflict: boolean; /** texture déjà retouchée dans le projet */ edited: boolean; read: () => Promise<Uint8Array>; decision: Decision }
+export interface ImportPlan { title: string; items: ImportItem[]; ignored: string[]; meta: ReturnType<typeof readMcmeta>; loose: boolean }
+
+export async function planImport(files: PickedFile[]): Promise<ImportPlan> {
+  const src: { path: string; size: number; read: () => Promise<Uint8Array> }[] = [];
+  const zips = files.filter((f) => /\.(zip|jar|mcpack)$/i.test(f.path)), rest = files.filter((f) => !zips.includes(f));
+  for (const f of zips) {
+    const z = await ZipReader.open(f.file), root = packRoot([...z.entries.keys()]);
+    for (const e of z.entries.values()) if (e.path.startsWith(root)) src.push({ path: e.path.slice(root.length), size: e.size, read: async () => (await z.read(e.path))! });
+  }
+  const root = packRoot(rest.map((f) => f.path)), packed = rest.some((f) => /(^|\/)assets\/|pack\.mcmeta$/.test(f.path));
+  const loose = !zips.length && !packed;
+  for (const f of rest) {
+    if (packed && !f.path.startsWith(root)) continue;
+    const p = packed ? f.path.slice(root.length) : f.path.split('/').pop()!;
+    src.push({ path: p, size: f.file.size, read: async () => new Uint8Array(await f.file.arrayBuffer()) });
+  }
+  const items: ImportItem[] = [], ignored: string[] = [], seen = new Set<string>();
+  for (const s of src) {
+    let path = safePath(s.path);
+    if (!path || /(^|\/)(__MACOSX|\.git|\.DS_Store|Thumbs\.db)/.test(path)) { ignored.push(s.path); continue; }
+    if (loose) {
+      if (!/\.png$/i.test(path)) { ignored.push(s.path); continue; }
+      path = guessPath(path);
+    }
+    if (seen.has(path)) { ignored.push(s.path); continue; }
+    seen.add(path);
+    const edited = !!engine.rec?.tags[path]?.modified, conflict = engine.files.has(path) || edited;
+    items.push({ ...s, path, conflict, edited, decision: conflict ? 'skip' : 'replace' });
+  }
+  const m = items.find((i) => i.path === 'pack.mcmeta');
+  return { title: zips[0]?.path ?? (files[0]?.path.includes('/') ? files[0].path.split('/')[0] : `${files.length} fichier(s)`), items, ignored, meta: m ? readMcmeta(text(await m.read())) : null, loose };
+}
+/** Une image isolée va sur la texture du même nom, sinon dans textures/block. */
+function guessPath(name: string): string {
+  const n = name.toLowerCase().replace(/[^a-z0-9_.-]+/g, '_');
+  const hit = ['block', 'item'].map((k) => `assets/minecraft/textures/${k}/${n}`).find((p) => engine.exists(p)) ?? Object.keys(engine.vanilla?.textures ?? {}).find((p) => p.endsWith(`/${n}`));
+  return hit ?? `assets/minecraft/textures/block/${n}`;
+}
+const freePath = (p: string) => { for (let i = 1; ; i++) { const q = p.replace(/(\.[^./]+)?$/, (e) => `_${i}${e}`); if (!engine.exists(q)) return q; } };
+export async function runImport(plan: ImportPlan) {
+  const list = plan.items.filter((i) => i.decision !== 'skip');
+  await withBusy('Importation…', async () => {
+    await engine.flush();
+    let batch: { path: string; data: Uint8Array }[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i], data = await it.read();
+      if (it.decision === 'layer' && isPng(data)) { await imageToLayer(it.path, decodePNG(data), plan.title); continue; }
+      // Le nouveau fichier d'abord : sans ses calques, la texture se recharge depuis lui.
+      if (it.decision === 'replace' && engine.rec!.tags[it.path]) { await engine.addFiles([{ path: it.path, data }]); await engine.dropDoc(it.path); continue; }
+      batch.push({ path: it.decision === 'duplicate' ? freePath(it.path) : it.path, data });
+      if (batch.length >= 200) { await engine.addFiles(batch); batch = []; setApp({ busy: { text: `Importation… ${i} / ${list.length}`, progress: i / list.length } }); }
+    }
+    if (batch.length) await engine.addFiles(batch);
+    if (plan.meta && engine.rec && list.some((i) => i.path === 'pack.mcmeta')) engine.rec.description = plan.meta.description;
+    const icon = list.find((i) => i.path === 'pack.png');
+    if (icon && engine.rec) engine.rec.icon = await icon.read();
+    engine.touchRec();
+    await engine.reloadAfterImport();
+  });
+  return list.length;
+}
+/** Pose une image sur un nouveau calque, mise à l'échelle sans flou si besoin. */
+export async function imageToLayer(path: string, img: Buf, name: string) {
+  await engine.loadTexture(path);
+  const d = engine.ensureDoc(path);
+  if (!d) return;
+  const r = engine.region(path);
+  const out = newBuf(d.w, d.h), fit = img.w === d.w && img.h === d.h ? img : resizeBuf(img, r.w, r.h, 'nearest');
+  for (let y = 0; y < fit.h; y++) out.data.set(fit.data.subarray(y * fit.w * 4, (y + 1) * fit.w * 4), ((fit === img ? y : y + r.y) * d.w) * 4);
+  engine.edit('Image importée', path, (k) => { const a = addLayer(k, { name: name.slice(0, 40), buf: out }); return { layers: a.layers, activeId: a.id }; });
+}
+/** Décode une image quelconque (PNG sans perte, le reste par le navigateur). */
+export async function decodeImage(f: Blob): Promise<Buf> {
+  const b = new Uint8Array(await f.arrayBuffer());
+  if (isPng(b)) return decodePNG(b);
+  const i = await createImageBitmap(f), c = document.createElement('canvas');
+  c.width = i.width; c.height = i.height;
+  const x = c.getContext('2d')!;
+  x.drawImage(i, 0, 0);
+  return newBuf(i.width, i.height, x.getImageData(0, 0, i.width, i.height).data as Uint8ClampedArray);
+}
+
+// --- Export du resource pack ---
+export type ExportMode = 'changes' | 'full';
+export interface ExportPlan { files: { path: string; kind: 'edited' | 'imported' | 'meta' }[]; issues: Issue[]; edited: number; imported: number }
+const meta = () => buildMcmeta(engine.jsonText('pack.mcmeta'), { description: engine.rec!.description || engine.rec!.name, format: engine.rec!.format });
+
+export function planExport(mode: ExportMode): ExportPlan {
+  const rec = engine.rec!, files: ExportPlan['files'] = [], issues: Issue[] = [];
+  const edited = Object.entries(rec.tags).filter(([, t]) => t.modified).map(([p]) => p), set = new Set(edited);
+  for (const p of edited) files.push({ path: p, kind: 'edited' });
+  for (const [p, f] of engine.files) {
+    if (set.has(p) || p === 'pack.mcmeta' || p === 'pack.png') continue;
+    if (f.own || mode === 'full') files.push({ path: p, kind: f.own ? 'edited' : 'imported' });
+  }
+  for (const f of files) {
+    const bad = checkPath(f.path);
+    if (bad) issues.push(bad);
+    if (f.path.endsWith('.png')) {
+      const s = engine.size(f.path);
+      if (!s) { issues.push({ level: 'error', path: f.path, text: 'Image PNG illisible.' }); continue; }
+      if (f.kind === 'edited' || mode === 'full') for (const k of checkSize(f.path, s.w, s.h, engine.anim(f.path), engine.vanillaSize(f.path))) issues.push({ ...k, path: f.path });
+    } else if (/\.(json|mcmeta)$/.test(f.path)) {
+      const src = engine.jsonText(f.path) ?? '', e = checkJson(f.path, src);
+      if (e) issues.push(e);
+      else if (/\/models\//.test(f.path) && engine.vanilla) issues.push(...checkModel(f.path, JSON.parse(src) as ModelJson, engine.exists));
+    }
+  }
+  const old = engine.jsonText('pack.mcmeta'), m = old ? readMcmeta(old) : null;
+  if (m && (m.max < rec.format.major || m.min > rec.format.major)) issues.push({ level: 'warn', path: 'pack.mcmeta', text: `Le pack importé visait le format ${m.min === m.max ? m.min : `${m.min} à ${m.max}`} ; l’export déclare aussi le format ${rec.format.major} (${rec.version}). Certains fichiers ont pu changer d’emplacement entre ces versions.` });
+  if (!files.length) issues.push({ level: 'info', path: '', text: 'Aucune modification pour l’instant : le pack ne contiendra que ses métadonnées.' });
+  const rank = { error: 0, warn: 1, info: 2 };
+  issues.sort((a, b) => rank[a.level] - rank[b.level]);
+  return { files, issues, edited: files.filter((f) => f.kind === 'edited').length, imported: files.filter((f) => f.kind === 'imported').length };
+}
+export async function buildPack(mode: ExportMode): Promise<Blob> {
+  engine.commitFloat();
+  await engine.flush();
+  const rec = engine.rec!, plan = planExport(mode), z = new ZipWriter();
+  z.add('pack.mcmeta', utf8(meta()));
+  z.add('pack.png', rec.icon ?? (await defaultIcon()));
+  for (let i = 0; i < plan.files.length; i++) {
+    const { path } = plan.files[i], tag = rec.tags[path];
+    if (tag?.modified) {
+      const d = engine.docs.get(path) ?? (await db.doc(rec.id, path))!;
+      z.add(path, encodePNG({ w: d.w, h: d.h, data: compositeRect(d.layers, fullRect(d)) }, 9));
+      const m = writeAnim(engine.jsonText(`${path}.mcmeta`), d.anim);
+      if (m) z.add(`${path}.mcmeta`, utf8(m));
+    } else z.add(path, (await db.file(rec.id, path))!.data);
+    if (i % 50 === 0) { setApp({ busy: { text: 'Création du pack…', progress: i / plan.files.length } }); await pause(); }
+  }
+  return z.end();
+}
+export async function exportPack(mode: ExportMode) {
+  await withBusy('Création du pack…', async () => download(await buildPack(mode), `${slug(engine.rec!.name)}.zip`));
+}
+async function defaultIcon(): Promise<Uint8Array> {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const r = engine.res ?? engine.lib[0];
+  if (r) await drawThumb(c, r);
+  const x = c.getContext('2d')!;
+  return encodePNG(newBuf(128, 128, x.getImageData(0, 0, 128, 128).data as Uint8ClampedArray));
+}
+export const renderIcon = defaultIcon;
+export const isBusy = () => !!app().busy;

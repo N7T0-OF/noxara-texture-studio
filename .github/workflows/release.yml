@@ -1,0 +1,21 @@
+name: Version
+on:
+  push: { tags: ['v*'] }
+permissions: { contents: write }
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Le tag correspond à package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm test
+      - run: npm run build
+      - run: |
+          (cd dist && zip -qr "../noxara-texture-studio-$GITHUB_REF_NAME.zip" .)
+          awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "noxara-texture-studio-$GITHUB_REF_NAME.zip" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env: { GH_TOKEN: '${{ github.token }}' }
