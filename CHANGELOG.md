@@ -4,6 +4,24 @@ Le projet suit la [gestion sémantique de version](https://semver.org/lang/fr/).
 
 ## À venir
 
+## 2.1.0 - 2027-01-01
+
+L'atelier s'installe comme une application. Les projets et réglages existants sont conservés.
+
+### Ajouté
+
+- Bouton **Installer Noxara Texture Studio** dans la galerie, les paramètres et le menu Actions.
+- Marche à suivre illustrée pour iPad, iPhone, Android, Mac et Firefox.
+- **Ouvrir Noxara** depuis le site quand l'application est installée, dans Chrome et Edge sur ordinateur.
+- Mises à jour proposées, avec enregistrement du travail et réouverture du projet.
+- Nouvelles icônes, dont une adaptée aux formes d'Android, et raccourcis « Nouveau projet » et « Reprendre le dernier projet ».
+- Indication « Hors connexion » et écran dédié si l'application n'est plus en mémoire.
+
+### Corrigé
+
+- Une page et ses scripts ne peuvent plus venir de deux versions différentes.
+- Sans connexion, choisir une version de Minecraft non chargée donne une explication claire.
+
 ## 2.0.0 - 2027-01-01
 
 Les projets de la version 1 s'ouvrent sans conversion.

@@ -5,7 +5,7 @@ Une application statique : TypeScript, React, Three.js et Vite. Aucun serveur, t
 | Dossier | Rôle |
 | --- | --- |
 | `src/core` | Moteur sans DOM : PNG, calques, pinceaux, modèles Minecraft, ZIP, bibliothèque, validation |
-| `src/state` | `engine` (textures vivantes), `tools` (outils), `modeler` (modèles JSON), `batch` (plusieurs blocs), `install` (écriture dans un dossier), `db` (IndexedDB), `io` (import, export), `store` (réglages) |
+| `src/state` | `engine` (textures vivantes), `tools` (outils), `modeler` (modèles JSON), `batch` (plusieurs blocs), `install` (écriture dans un dossier), `db` (IndexedDB), `io` (import, export), `store` (réglages), `pwa` (installation, mises à jour) |
 | `src/ui` | Composants React et les deux vues |
 | `src/worker` | Téléchargement et lecture d'un client Minecraft hors du fil principal |
 | `tests` | `unit` (Vitest, Node) et `e2e` (Playwright, vrais navigateurs) |
@@ -39,6 +39,17 @@ Un quad dont la face porte `tintindex` est multiplié par la couleur du biome. L
 ## Changement de version
 
 `core/migrate.ts` compare le projet aux deux versions sans rien écrire. Une texture disparue est cherchée par ses pixels, puis par les renommages connus, puis par son nom. Seuls les défauts absents de l'ancienne version sont signalés. `engine.carry` copie ensuite les fichiers choisis.
+
+## Application et mises à jour
+
+`src/sw.js` est le service worker. À la construction, `vite.config.ts` y inscrit la version, une empreinte et la liste exacte des fichiers.
+
+- Chaque version remplit son propre cache en entier avant d'être utilisée. Une page et ses scripts viennent donc toujours de la même version.
+- Juste après une publication, l'hébergeur peut servir l'ancienne page avec le nouveau service worker. L'installation compare les deux et refuse le mélange ; le navigateur réessaie plus tard.
+- La nouvelle version attend l'accord de l'utilisateur. `state/pwa.ts` enregistre le projet, l'active, puis recharge. Les autres fenêtres suivent, ou proposent de recharger si elles sont visibles.
+- Seuls les fichiers de l'application sont en cache. Les ressources de Minecraft et les projets sont dans IndexedDB, que ce mécanisme ne touche jamais.
+
+L'application n'est dite installée que sur un signal du navigateur : `appinstalled`, `getInstalledRelatedApps`, ou la page ouverte dans sa propre fenêtre. `scripts/check-install.mjs` refait tout le parcours dans Chrome et Edge.
 
 ## Minecraft
 

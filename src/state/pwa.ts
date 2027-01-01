@@ -142,6 +142,7 @@ export async function startUpdates() {
     if (document.hidden) await reload(); else set({ update: 'reload', later: false, next: v.version });
   })().catch((e) => toast((e as Error).message, 'error')));
   try { reg = await sw.register('./sw.js', { updateViaCache: 'none' }); } catch { return; }
+  if (!reg) return; // service workers bloqués par le navigateur : l'atelier marche, sans copie hors connexion
   set({ cached: !!reg.active });
   const watch = (w: ServiceWorker | null) => w?.addEventListener('statechange', () => { if (w.state === 'installed' && reg!.active) void waiting(w); });
   if (reg.waiting && reg.active) void waiting(reg.waiting);

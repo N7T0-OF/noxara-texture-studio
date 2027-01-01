@@ -1,5 +1,7 @@
 # Guide d'utilisation
 
+Pour avoir l'atelier sur le bureau ou l'écran d'accueil : [Installer l'application](installer.md).
+
 ## Trouver une ressource
 
 - **Bibliothèque** (icône des livres) : recherche instantanée en français, en anglais ou par identifiant, en liste ou en grille. L'épingle la garde ouverte quand vous changez de bloc.

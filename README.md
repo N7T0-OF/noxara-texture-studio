@@ -29,7 +29,11 @@ Un studio de peinture pour les resource packs de **Minecraft Java Edition**, dir
 - **Export** d'un `.zip` vérifié (chemins, dimensions, modèles, métadonnées), avec vos seules modifications, une sélection ou le pack importé complet. Installation directe dans un dossier avec Chrome et Edge.
 - **Sauvegarde automatique** dans le navigateur, et fichier de projet `.nxts` pour transporter vos calques.
 - **Tactile et stylet** : pression, rejet de la paume, pincer pour zoomer, toucher à deux doigts pour annuler, mode stylet seul.
-- **Hors ligne** après la première visite, installable sur l'écran d'accueil.
+- **Application installable** sur ordinateur, iPad, iPhone et Android, avec son icône et sa fenêtre. Elle s'ouvre sans connexion et propose ses mises à jour.
+
+## Installer l'application
+
+Cliquez sur **Installer Noxara Texture Studio** dans la galerie. Sur iPad et iPhone : Safari, Partager, **Sur l'écran d'accueil**. Les détails, appareil par appareil, sont dans [Installer l'application](docs/installer.md).
 
 ## Les textures d'origine
 
@@ -52,8 +56,9 @@ Le [guide d'utilisation](docs/guide.md) détaille le reste.
 | Chrome, Edge, Firefox | Tests automatiques complets à chaque modification |
 | Safari (moteur WebKit) | Tests automatiques sur WebKit, pas sur un Mac réel |
 | iPad, téléphone | Tests automatiques en émulation (taille d'écran, doigts, stylet simulé) |
+| Installation dans Chrome et Edge | Vraie installation sous Windows à chaque modification (fenêtre, icône, raccourci) |
 
-Le comportement sur un iPad réel avec Apple Pencil n'a pas encore été vérifié. Un retour dans les [tickets](https://github.com/N7T0-OF/noxara-texture-studio/issues) est bienvenu.
+Le comportement sur un iPad réel avec Apple Pencil n'a pas encore été vérifié. L'installation sur iPad, iPhone, Android et Mac non plus. Un retour dans les [tickets](https://github.com/N7T0-OF/noxara-texture-studio/issues) est bienvenu.
 
 Le format du pack est lu dans chaque version de Minecraft, récente comme ancienne (testé de 1.20.1 à 26.4.1).
 
@@ -64,6 +69,7 @@ Le format du pack est lu dans chaque version de Minecraft, récente comme ancien
 - Les entités sans modèle intégré (dragon, chevaux, etc.) s'éditent à plat. Le jeu dessine leurs formes en code, il n'y a pas de fichier à lire.
 - Les noms français sont composés par l'application et peuvent différer des noms officiels. La recherche accepte aussi l'anglais et les identifiants.
 - L'interface est en français seulement.
+- Sur iPad, iPhone et Safari, l'application installée ne voit pas les projets faits dans Safari : passez par un fichier `.nxts`.
 - Effacer les données du navigateur efface les projets. Exportez un `.nxts` pour garder une copie.
 
 ## Développement
