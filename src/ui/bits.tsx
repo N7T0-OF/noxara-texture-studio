@@ -49,6 +49,22 @@ export function BufThumb({ b, size = 40, k, path }: { b: Buf | null | undefined;
   useEffect(() => { if (b) drawFlat(ref.current!, b, path); }, [b, k, path]);
   return <canvas ref={ref} width={size * 2} height={size * 2} style={{ width: size, height: size }} className="thumb check" aria-hidden />;
 }
+/** Menu contextuel, au pointeur. Se ferme au premier appui ailleurs. */
+export function CtxMenu() {
+  const c = useApp((s) => s.ctx), ref = useRef<HTMLDivElement>(null), [at, setAt] = useState({ x: 0, y: 0 });
+  useEffect(() => {
+    if (!c) return;
+    const r = ref.current!.getBoundingClientRect();
+    setAt({ x: Math.max(6, Math.min(c.x, innerWidth - r.width - 6)), y: Math.max(6, Math.min(c.y, innerHeight - r.height - 6)) });
+    ref.current!.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    const out = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setApp({ ctx: null }); };
+    addEventListener('pointerdown', out, true); addEventListener('wheel', out, true);
+    return () => { removeEventListener('pointerdown', out, true); removeEventListener('wheel', out, true); };
+  }, [c]);
+  if (!c) return null;
+  const key = (e: React.KeyboardEvent) => { e.stopPropagation(); if (e.key === 'Escape') { setApp({ ctx: null }); return; } const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return; e.preventDefault(); const l = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled)')]; l[(l.indexOf(document.activeElement as HTMLElement) + d + l.length) % l.length]?.focus(); };
+  return <div ref={ref} className="glass ctxmenu" role="menu" style={{ left: at.x, top: at.y }} onKeyDown={key}>{c.items.map(([l, f, off, bad]) => <button key={l} type="button" role="menuitem" disabled={off} className={bad ? 'danger' : ''} onClick={() => { setApp({ ctx: null }); void f(); }}>{l}</button>)}</div>;
+}
 /** Nom modifiable par double-clic ou par le menu. */
 export function Rename({ value, onDone, editing, setEditing }: { value: string; onDone: (v: string) => void; editing: boolean; setEditing: (v: boolean) => void }) {
   const [t, set] = useState(value);

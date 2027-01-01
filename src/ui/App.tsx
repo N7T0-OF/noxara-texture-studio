@@ -1,6 +1,6 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { engine } from '../state/engine';
-import { droppedFiles } from '../state/io';
+import { dailyBackup, droppedFiles } from '../state/io';
 import { setApp, toast, useApp } from '../state/store';
 import { Dialogs } from './Dialogs';
 import { Editor, goHome } from './Editor';
@@ -23,10 +23,11 @@ export function App() {
     addEventListener('popstate', pop);
     return () => { removeEventListener('dragover', ov); removeEventListener('dragleave', out); removeEventListener('drop', drop); removeEventListener('popstate', pop); };
   }, []);
+  useEffect(() => { if (screen !== 'editor') return; const t = setTimeout(() => void dailyBackup(), 20000); return () => clearTimeout(t); }, [screen]);
   const theme = useApp((s) => s.theme);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { if (screen === 'editor' && history.state?.nxts !== 1) history.pushState({ nxts: 1 }, ''); }, [screen]);
-  return <Guard>{screen === 'home' ? <Home /> : <Editor />}<Dialogs />
+  return <Guard>{screen === 'home' ? <Home /> : engine.rec ? <Editor /> : null}<Dialogs />
     {over && <div className="dropzone">Déposez un pack, des images ou un projet .nxts</div>}
     {busy && <div className="busy" role="status"><div><p>{busy.text}</p><progress max={1} value={busy.progress} /></div></div>}
     <div className="toasts" aria-live="polite">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}><span>{t.text}</span>{t.action && <button type="button" onClick={() => { t.action!.run(); setApp({ toasts: useApp.getState().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>}</div>)}</div>

@@ -5,14 +5,15 @@ import { compositeRect, findLayer, isLocked, newDoc, type Layer, type TexDoc } f
 import { blockTextures, buildLibrary, itemElements, itemLayers, specialBlock, tintFor, type Resource } from '../core/library';
 import { assetPath, cubeQuads, defaultState, elementQuads, MISSING, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Dir, type Model, type ModelJson, type Quad } from '../core/model';
 import { textureSignature } from '../core/modeledit';
-import { clipRect, cloneBuf, fullRect, hashBuf, hexToRgb, newBuf, readRect, writeRect, type Buf, type Rect } from '../core/pixels';
+import { clipRect, cloneBuf, contentRect, fullRect, hashBuf, hexToRgb, newBuf, readRect, uid, writeRect, type Buf, type Rect } from '../core/pixels';
 import { decodePNG, encodePNG, pngSize } from '../core/png';
 import { adjustBuf, resizeBuf, tintBuf, type Adjust, type Float, type Interp } from '../core/ops';
 import type { PixelPatch } from '../core/stroke';
 import type { TexInfo } from '../core/surface';
 import type { VanillaIndex } from '../core/vanilla';
 import { text, utf8 } from '../core/zip';
-import { db, type FileRec, type ProjectRec } from './db';
+import { db, type BufRec, type FileRec, type ProjectRec, type VersionRec } from './db';
+import type { LayerClip } from './batch';
 import { app, bump, setApp, toast } from './store';
 
 interface FileMeta { size: number; w?: number; h?: number; own?: boolean }
@@ -48,6 +49,13 @@ class Engine {
   frames = new Map<string, number>();
   tick = 0;
   clipboard: Buf | null = null;
+  layerClip: LayerClip | null = null;
+  /** Ressources affichées par la bibliothèque : l'ordre suivi par précédent / suivant. */
+  order: string[] = [];
+  private opening = 0;
+  private browsed: string | null = null;
+  /** Dernière version mise de côté, par texture. */
+  private kept = new Map<string, number>();
 
   private bin: Blob | null = null;
   private comp = new Map<string, Buf>();
@@ -103,8 +111,11 @@ class Engine {
     this.unlock?.();
     this.unlock = null;
     this.rec = this.res = this.tex = this.sel = this.float = this.adj = this.vanilla = this.bin = this.me = null;
+    bump('library');
     setApp({ mode3d: 'paint' });
-    for (const m of [this.docs, this.files, this.comp, this.src, this.orig, this.previews, this.pjson, this.jsonCache, this.animCache, this.saved, this.frames, this.byKey]) m.clear();
+    for (const m of [this.docs, this.files, this.comp, this.src, this.orig, this.previews, this.pjson, this.jsonCache, this.animCache, this.saved, this.frames, this.byKey, this.kept]) m.clear();
+    this.order = [];
+    this.browsed = null;
     this.dirty.clear();
     this.history.clear();
     this.lib = [];
@@ -215,14 +226,54 @@ class Engine {
   }
 
   // --- Ressource active et modèle ---
-  async openResource(key: string, tex?: string) {
+  isModified(r?: Resource | null) { return !!r && r.textures.some((p) => this.rec?.tags[p]?.modified || this.files.get(p)?.own); }
+  /** Ressource voisine dans la liste affichée, ou dans sa catégorie. */
+  step(d: 1 | -1) {
+    const k = this.res?.key;
+    if (!k) return;
+    const o = this.order.length > 1 && this.order.includes(k) ? this.order : this.lib.filter((r) => r.category === this.res!.category).map((r) => r.key), i = o.indexOf(k);
+    if (o.length > 1) void this.openResource(o[(i + d + o.length) % o.length], undefined, true);
+  }
+  toggleFav(key: string) {
+    if (!this.rec) return;
+    const f = this.rec.favs ?? [];
+    this.rec.favs = f.includes(key) ? f.filter((k) => k !== key) : [key, ...f];
+    this.touchRec();
+    bump('library');
+  }
+  /** Met de côté l'état actuel d'une texture ; les pixels sont copiés tout de suite. */
+  keepVersion(path: string, label: string, auto = true) {
+    const d = this.docs.get(path), rec = this.rec;
+    if (!d || !rec || (auto && !d.modified)) return Promise.resolve();
+    const pack = (b?: Buf | null): BufRec | undefined => { if (!b) return undefined; const r = contentRect(b) ?? { x: 0, y: 0, w: 0, h: 0 }; return { project: rec.id, id: b.id, w: b.w, h: b.h, x: r.x, y: r.y, cw: r.w, ch: r.h, data: readRect(b, r) }; };
+    const v: VersionRec = { project: rec.id, path, id: uid(), at: Date.now(), label, auto, w: d.w, h: d.h, layers: d.layers.map((l) => ({ ...l, buf: pack(l.buf), mask: pack(l.mask) })), activeId: d.activeId, anim: d.anim };
+    this.kept.set(path, Date.now());
+    return db.putVersion(v).then(() => bump('history'), (e) => toast(`Version non conservée : ${e?.message ?? e}`, 'error'));
+  }
+  /** Reconstruit les calques d'une ancienne version, sur des tampons neufs. */
+  versionDoc(v: VersionRec): Pick<TexDoc, 'w' | 'h' | 'layers' | 'activeId' | 'anim'> {
+    const load = (b: BufRec | undefined) => { const o = newBuf(b?.w ?? v.w, b?.h ?? v.h); if (b?.cw) writeRect(o, { x: b.x, y: b.y, w: b.cw, h: b.ch }, new Uint8ClampedArray(b.data)); return o; };
+    return { w: v.w, h: v.h, activeId: v.activeId, anim: v.anim, layers: v.layers.map((l) => ({ ...l, buf: l.type === 'raster' ? load(l.buf) : undefined, mask: l.mask ? load(l.mask) : null })) };
+  }
+  async restoreVersion(v: VersionRec) {
+    await this.loadTexture(v.path);
+    this.ensureDoc(v.path);
+    void this.keepVersion(v.path, 'Avant restauration');
+    this.edit('Version restaurée', v.path, () => ({ ...this.versionDoc(v), editMask: false }));
+  }
+  async openResource(key: string, tex?: string, browse = false) {
     const r = this.byKey.get(key);
     if (!r || !this.rec) return;
     this.commitFloat();
+    const n = ++this.opening;
     if (this.me && key !== this.res?.key) { this.me = null; setApp({ mode3d: 'paint' }); }
     await Promise.all(r.textures.slice(0, 64).map((p) => this.loadTexture(p)));
-    if (!this.rec) return;
+    // Une ouverture plus récente a pris le relais pendant le chargement.
+    if (!this.rec || n !== this.opening) return;
     this.res = r;
+    if (this.browsed && this.browsed !== key && !this.isModified(this.byKey.get(this.browsed))) this.rec.open = this.rec.open.filter((k) => k !== this.browsed);
+    this.browsed = browse && !this.rec.open.includes(key) ? key : null;
+    this.rec.recents = [key, ...(this.rec.recents ?? []).filter((k) => k !== key)].slice(0, 40);
     if (!this.rec.open.includes(key)) this.rec.open = [...this.rec.open, key];
     await this.buildModel();
     const shown = new Set(this.model.quads.map((q) => q.tex));
@@ -379,7 +430,7 @@ class Engine {
       if (!d || !c || !this.rec) continue;
       const modified = hashBuf(c) !== d.srcHash || JSON.stringify(d.anim) !== JSON.stringify(this.sourceAnim(p));
       if (modified !== d.modified) this.docs.set(p, { ...d, modified });
-      this.rec.tags = { ...this.rec.tags, [p]: { modified, w: d.w, h: d.h } };
+      this.rec.tags = { ...this.rec.tags, [p]: { modified, w: d.w, h: d.h, at: Date.now() } };
       this.dirty.add(p);
     }
     this.schedule();
@@ -593,12 +644,15 @@ class Engine {
     const t = this.bakedTint(path);
     if (s && t) s = tintBuf(s, t);
     if (!s) { toast('Cette texture n’a pas de source à restaurer.', 'error'); return; }
+    void this.keepVersion(path, 'Avant retour à l’original');
     this.edit('Retour à l’original', path, () => { const { layers, activeId, w, h, anim } = newDoc(path, s, this.sourceAnim(path), ''); return { layers, activeId, w, h, anim, srcHash: t ? 'teinte' : hashBuf(s), editMask: false }; });
   }
   /** Oublie une texture du projet avant son remplacement par un import. */
   async dropDoc(path: string) {
     if (!this.rec) return;
     await this.flush();
+    await this.loadTexture(path);
+    await this.keepVersion(path, 'Avant remplacement par un import');
     this.docs.delete(path); this.comp.delete(path); this.dirty.delete(path); this.src.delete(path);
     const { [path]: _, ...tags } = this.rec.tags;
     this.rec.tags = tags;
@@ -623,6 +677,7 @@ class Engine {
     const f = frameSize(d.w, d.h, d.anim), w = Math.round((d.w / f.fw) * fw), h = fh * Math.round(d.h / f.fh), n = Math.round(d.h / f.fh);
     if (w === d.w && h === d.h) return;
     const rs = (b: Buf) => resizeBuf(b, w, h, mode, n);
+    void this.keepVersion(path, 'Avant changement de résolution');
     this.edit(`Résolution ${fw}×${fh}`, path, () => ({
       w, h, layers: d.layers.map((l) => ({ ...l, buf: l.buf && rs(l.buf), mask: l.mask && rs(l.mask) })),
       anim: d.anim && { ...d.anim, width: d.anim.width && fw, height: d.anim.height && fh },
@@ -647,7 +702,9 @@ class Engine {
     setApp({ saving: 'saving' });
     const snap = { ...rec };
     // La transaction démarre tout de suite, même page en cours de fermeture, sauf si une autre est en vol.
-    const run = () => db.putDocs(snap, docs, this.saved);
+    // Une version est gardée au début de chaque séance, puis toutes les dix minutes de travail.
+    const keep = (p: string) => { const t = this.kept.get(p), now = Date.now(); if (t && now - t < 600_000) return null; this.kept.set(p, now); return t ? 'Automatique' : 'Avant cette séance'; };
+    const run = () => db.putDocs(snap, docs, this.saved, keep);
     this.saveChain = this.saveChain.then(run).then(() => { if (app().saving === 'saving') setApp({ saving: 'saved' }); }, (e) => {
       docs.forEach((d) => this.dirty.add(d.path));
       setApp({ saving: 'error' });

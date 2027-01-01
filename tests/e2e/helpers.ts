@@ -87,7 +87,10 @@ export const draw2d = async (page: Page, ...t: [number, number][]) => drag(page,
 export const saved = (page: Page) => expect(page.getByTestId('save-state')).toContainText('Enregistré');
 export async function download(page: Page, click: () => Promise<void>) {
   const [d] = await Promise.all([page.waitForEvent('download'), click()]);
-  return { name: d.suggestedFilename(), bytes: readFileSync((await d.path())!) };
+  const out = { name: d.suggestedFilename(), bytes: readFileSync((await d.path())!) };
+  // L'export du pack se termine par les consignes d'installation.
+  if (out.name.endsWith('.zip')) await page.getByRole('dialog', { name: 'Pack téléchargé' }).getByRole('button', { name: 'Terminé' }).click();
+  return out;
 }
 export const unzip = (b: Uint8Array) => unzipSync(new Uint8Array(b));
 export const noErrors = (page: Page) => expect(errors.get(page) ?? []).toEqual([]);

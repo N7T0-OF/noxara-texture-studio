@@ -1,5 +1,5 @@
 import type { AnimMeta } from '../core/animation';
-import { contentRect, newBuf, readRect, writeRect, type Buf } from '../core/pixels';
+import { contentRect, newBuf, readRect, uid, writeRect, type Buf } from '../core/pixels';
 import type { Layer, TexDoc } from '../core/layers';
 import type { Brush } from '../core/brush';
 import type { PackFormat, VanillaIndex } from '../core/vanilla';
@@ -23,7 +23,10 @@ export interface ProjectRec {
   states: Record<string, Record<string, string>>;
   /** Ressources dont la teinte du biome est gardée, même si une couleur n'y est pas exacte. */
   keepTint?: string[];
-  tags: Record<string, { modified: boolean; w: number; h: number }>;
+  /** Ressources favorites et dernières ouvertes, la plus récente en tête. */
+  favs?: string[];
+  recents?: string[];
+  tags: Record<string, { modified: boolean; w: number; h: number; /** dernière modification */ at?: number }>;
   thumb?: string;
   /** Pinceaux personnels et réglages courants, pour les retrouver sur un autre appareil. */
   brushes?: { list: Brush[]; current: string; primary: string; secondary: string };
@@ -31,17 +34,23 @@ export interface ProjectRec {
 }
 export interface FileRec { project: string; path: string; data: Uint8Array; w?: number; h?: number; /** ajouté par l'éditeur et non importé */ own?: boolean }
 type SLayer = Omit<Layer, 'buf' | 'mask'> & { buf?: string; mask?: string | null };
-interface DocRec { project: string; path: string; w: number; h: number; layers: SLayer[]; activeId: string; anim: AnimMeta | null; srcHash: string; modified: boolean }
-interface BufRec { project: string; id: string; w: number; h: number; x: number; y: number; cw: number; ch: number; data: Uint8ClampedArray }
+interface DocRec { project: string; path: string; w: number; h: number; layers: SLayer[]; activeId: string; anim: AnimMeta | null; srcHash: string; modified: boolean; at?: number }
+/** Ancienne version d'une texture, calques compris. */
+export interface VersionRec { project: string; path: string; id: string; at: number; label: string; auto: boolean; w: number; h: number; layers: (Omit<Layer, 'buf' | 'mask'> & { buf?: BufRec; mask?: BufRec })[]; activeId: string; anim: AnimMeta | null }
+/** Copie complète d'un projet, au format .nxts. */
+export interface BackupRec { id: string; project: string; name: string; at: number; label: string; auto: boolean; size: number }
+export interface BufRec { project: string; id: string; w: number; h: number; x: number; y: number; cw: number; ch: number; data: Uint8ClampedArray }
 
 const req = <T,>(r: IDBRequest<T>) => new Promise<T>((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
 const done = (t: IDBTransaction) => new Promise<void>((ok, ko) => { t.oncomplete = () => ok(); t.onabort = t.onerror = () => ko(t.error ?? new Error('Transaction interrompue')); });
 let dbp: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
   return (dbp ??= new Promise((ok, ko) => {
-    const r = indexedDB.open('noxara-texture-studio', 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open('noxara-texture-studio', 2);
+    r.onupgradeneeded = (e) => {
       const d = r.result;
+      if (e.oldVersion < 2) { d.createObjectStore('versions', { keyPath: ['project', 'path', 'id'] }); d.createObjectStore('backups', { keyPath: 'id' }); d.createObjectStore('backupBin'); }
+      if (e.oldVersion >= 1) return;
       d.createObjectStore('projects', { keyPath: 'id' });
       for (const [s, k] of [['docs', 'path'], ['bufs', 'id'], ['files', 'path']]) d.createObjectStore(s, { keyPath: ['project', k] });
       d.createObjectStore('vanilla', { keyPath: 'id' });
@@ -61,9 +70,10 @@ export const db = {
   async project(id: string): Promise<ProjectRec | undefined> { return req((await tx('projects', 'readonly')).objectStore('projects').get(id)); },
   async putProject(p: ProjectRec) { const t = await tx('projects', 'readwrite'); t.objectStore('projects').put(p); await done(t); },
   async deleteProject(id: string) {
-    const t = await tx(['projects', 'docs', 'bufs', 'files'], 'readwrite');
+    const gone = (await this.backups()).filter((b) => b.project === id), t = await tx(['projects', 'docs', 'bufs', 'files', 'versions', 'backups', 'backupBin'], 'readwrite');
     t.objectStore('projects').delete(id);
-    for (const s of ['docs', 'bufs', 'files']) t.objectStore(s).delete(all(id));
+    for (const b of gone) { t.objectStore('backups').delete(b.id); t.objectStore('backupBin').delete(b.id); }
+    for (const s of ['docs', 'bufs', 'files', 'versions']) t.objectStore(s).delete(all(id));
     await done(t);
   },
   async duplicateProject(id: string, to: ProjectRec) {
@@ -77,8 +87,21 @@ export const db = {
   },
 
   /** Enregistre une texture ; `saved` retient la révision déjà écrite de chaque tampon. */
-  async putDocs(project: ProjectRec, docs: TexDoc[], saved: Map<string, number>) {
-    const t = await tx(['projects', 'docs', 'bufs'], 'readwrite');
+  async putDocs(project: ProjectRec, docs: TexDoc[], saved: Map<string, number>, keep?: (path: string) => string | null) {
+    const t = await tx(['projects', 'docs', 'bufs', 'versions'], 'readwrite');
+    // L'état encore en base est mis de côté avant d'être remplacé, dans la même transaction.
+    for (const d of docs) {
+      const label = keep?.(d.path);
+      if (!label) continue;
+      const o = (await req(t.objectStore('docs').get([project.id, d.path]))) as DocRec | undefined;
+      if (!o?.modified) continue;
+      const get = async (id?: string | null) => (id ? ((await req(t.objectStore('bufs').get([project.id, id]))) as BufRec | undefined) : undefined);
+      const layers: VersionRec['layers'] = [];
+      for (const l of o.layers) layers.push({ ...l, buf: await get(l.buf), mask: await get(l.mask) });
+      const st = t.objectStore('versions'), had = (await req(st.getAll(IDBKeyRange.bound([project.id, d.path], [project.id, d.path, []])))) as VersionRec[];
+      st.put({ project: project.id, path: d.path, id: uid(), at: o.at ?? Date.now(), label, auto: true, w: o.w, h: o.h, layers, activeId: o.activeId, anim: o.anim } satisfies VersionRec);
+      for (const v of had.filter((k) => k.auto).sort((a, b) => b.at - a.at).slice(14)) st.delete([v.project, v.path, v.id]);
+    }
     const wrote: [string, number][] = [], dead: string[] = [];
     t.objectStore('projects').put(project);
     for (const d of docs) {
@@ -95,7 +118,7 @@ export const db = {
         wrote.push([b.id, b.rev]);
       }
       const layers = d.layers.map((l): SLayer => ({ ...l, buf: l.buf?.id, mask: l.mask?.id ?? null }));
-      t.objectStore('docs').put({ project: project.id, path: d.path, w: d.w, h: d.h, layers, activeId: d.activeId, anim: d.anim, srcHash: d.srcHash, modified: d.modified } satisfies DocRec);
+      t.objectStore('docs').put({ project: project.id, path: d.path, w: d.w, h: d.h, layers, activeId: d.activeId, anim: d.anim, srcHash: d.srcHash, modified: d.modified, at: Date.now() } satisfies DocRec);
     }
     await done(t);
     for (const [id, rev] of wrote) saved.set(id, rev);
@@ -123,6 +146,24 @@ export const db = {
     const layers: Layer[] = [];
     for (const l of r.layers) layers.push({ ...l, buf: await load(l.buf), mask: (await load(l.mask)) ?? null });
     return { path, w: r.w, h: r.h, layers, activeId: r.activeId, editMask: false, anim: r.anim, srcHash: r.srcHash, modified: r.modified };
+  },
+
+  async versions(project: string, path: string): Promise<VersionRec[]> { return ((await req((await tx('versions', 'readonly')).objectStore('versions').getAll(IDBKeyRange.bound([project, path], [project, path, []])))) as VersionRec[]).sort((a, b) => b.at - a.at); },
+  async putVersion(v: VersionRec) { const t = await tx('versions', 'readwrite'); t.objectStore('versions').put(v); await done(t); },
+  async deleteVersion(v: VersionRec) { const t = await tx('versions', 'readwrite'); t.objectStore('versions').delete([v.project, v.path, v.id]); await done(t); },
+  async backups(): Promise<BackupRec[]> { return ((await req((await tx('backups', 'readonly')).objectStore('backups').getAll())) as BackupRec[]).sort((a, b) => b.at - a.at); },
+  async putBackup(b: BackupRec, data: ArrayBuffer) { const t = await tx(['backups', 'backupBin'], 'readwrite'); t.objectStore('backups').put(b); t.objectStore('backupBin').put(data, b.id); await done(t); },
+  async backupData(id: string): Promise<ArrayBuffer | undefined> { return req((await tx('backupBin', 'readonly')).objectStore('backupBin').get(id)); },
+  async deleteBackup(id: string) { const t = await tx(['backups', 'backupBin'], 'readwrite'); t.objectStore('backups').delete(id); t.objectStore('backupBin').delete(id); await done(t); },
+  /** Octets occupés par projet : calques, fichiers importés, anciennes versions. */
+  async usage(): Promise<Record<string, { layers: number; files: number; versions: number }>> {
+    const out: Record<string, { layers: number; files: number; versions: number }> = {}, t = await tx(['bufs', 'files', 'versions'], 'readonly');
+    const scan = (s: string, f: (v: never, u: { layers: number; files: number; versions: number }) => void) => { const c = t.objectStore(s).openCursor(); c.onsuccess = () => { if (!c.result) return; const v = c.result.value; f(v as never, (out[v.project] ??= { layers: 0, files: 0, versions: 0 })); c.result.continue(); }; };
+    scan('bufs', (v: BufRec, u) => { u.layers += v.data.length; });
+    scan('files', (v: FileRec, u) => { u.files += v.data.length; });
+    scan('versions', (v: VersionRec, u) => { for (const l of v.layers) u.versions += (l.buf?.data.length ?? 0) + (l.mask?.data.length ?? 0); });
+    await done(t);
+    return out;
   },
 
   async putFiles(files: FileRec[]) { const t = await tx('files', 'readwrite'); for (const f of files) t.objectStore('files').put(f); await done(t); },

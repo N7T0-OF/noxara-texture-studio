@@ -3,9 +3,13 @@ import { persist } from 'zustand/middleware';
 import { DEFAULT_BRUSHES, type Brush } from '../core/brush';
 import type { SelMode } from '../core/ops';
 import type { Dir } from '../core/model';
+import type { Category } from '../core/library';
 
 export type Tool = 'brush' | 'smudge' | 'eraser' | 'select' | 'picker' | 'fill' | 'gradient' | 'move' | 'transform' | 'hand' | 'zoom';
 export type ViewMode = '2d' | '3d' | 'split';
+/** [libellé, action, désactivé, dangereux] */
+export type MenuItem = [string, () => unknown, boolean?, boolean?];
+export type LibCat = Category | 'all' | 'favs' | 'recent' | 'modified' | 'bad';
 export type PanelTab = 'layers' | 'library' | 'model' | 'props' | 'history';
 export interface Toast { id: number; text: string; kind: 'info' | 'error' | 'ok'; action?: { label: string; run: () => void } }
 
@@ -39,6 +43,12 @@ interface State {
   /** Plein écran : seuls le canevas et un bouton de retour restent. */
   hideUi: boolean;
   touchMenu: { x: number; y: number } | null;
+  /** Menu contextuel. */
+  ctx: { x: number; y: number; items: MenuItem[] } | null;
+  libCat: LibCat;
+  libQ: string;
+  /** Ressources cochées ; `null` hors du mode sélection. */
+  picked: string[] | null;
 
   // Préférences conservées d'une session à l'autre.
   primary: string;
@@ -85,9 +95,12 @@ interface State {
   lockCam: boolean;
   guide: { on: boolean; size: number; opacity: number; width: number; color: string };
   gestures: { undo: boolean; redo: boolean; pick: boolean; menu: boolean; scrub: boolean; full: boolean; quick: boolean };
+  libView: 'list' | 'grid';
+  libSize: number;
+  libStay: boolean;
   set: (p: Partial<State>) => void;
 }
-const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen', 'snap', 'theme', 'bg', 'cursor', 'edges', 'lockCam', 'guide', 'gestures'] as const;
+const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen', 'snap', 'theme', 'bg', 'cursor', 'edges', 'lockCam', 'guide', 'gestures', 'libView', 'libSize', 'libStay'] as const;
 
 export const useApp = create<State>()(persist((set) => ({
   screen: 'home', rev: { docs: 0, library: 0, model: 0, sel: 0, history: 0, frame: 0 }, saving: 'saved', toasts: [], busy: null, dialog: null, dialogData: null,
@@ -95,7 +108,7 @@ export const useApp = create<State>()(persist((set) => ({
   primary: '#fb5591', secondary: '#38bdf8', recent: [], palette: [],
   brushes: DEFAULT_BRUSHES, brushId: 'pixel', eraserId: 'pixel', smudgeId: 'classic', colorTab: 'value', pos: {}, selShape: 'rect', selMode: 'replace', tolerance: 0.05, contiguous: true, sampleAll: true,
   gradKind: 'linear', gradTo: 'secondary', gradDither: false, wrapMove: false, symX: false, symY: false, grid: true, tile: false, fullStrip: false, tint: true, shade: true, outer: 'show', ortho: false, pip: true,
-  fingerDraws: 'auto', penSeen: false, pressureCurve: 1, panelWidth: 300, leftHanded: false, snapshots: false, hideUi: false, touchMenu: null, theme: 'dark', bg: '#3b4454', cursor: true, edges: false, lockCam: false,
+  fingerDraws: 'auto', penSeen: false, pressureCurve: 1, panelWidth: 300, leftHanded: false, snapshots: false, hideUi: false, touchMenu: null, ctx: null, libCat: 'blocks', libQ: '', picked: null, libView: 'list', libSize: 72, libStay: false, theme: 'dark', bg: '#3b4454', cursor: true, edges: false, lockCam: false,
   guide: { on: false, size: 4, opacity: 0.5, width: 1, color: '#38bdf8' }, gestures: { undo: true, redo: true, pick: true, menu: true, scrub: true, full: true, quick: true },
   set: (p) => set(p),
 }), {
@@ -119,6 +132,7 @@ export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast
   setTimeout(() => useApp.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), action ? 7000 : kind === 'error' ? 6000 : 3200);
 }
 export const openDialog = (dialog: string, data: unknown = null) => setApp({ dialog, dialogData: data });
+export const openMenu = (x: number, y: number, items: MenuItem[]) => setApp({ ctx: { x, y, items } });
 export const closeDialog = () => setApp({ dialog: null, dialogData: null });
 export const isStroke = (t: Tool) => t === 'brush' || t === 'eraser' || t === 'smudge';
 /** Pinceau, gomme et estompe gardent chacun leur réglage. */

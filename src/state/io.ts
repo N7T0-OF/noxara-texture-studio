@@ -4,14 +4,15 @@ import { encodePNG, decodePNG, isPng, pngSize } from '../core/png';
 import { buildMcmeta, checkJson, checkModel, checkPath, packRoot, readMcmeta, slug, type Issue } from '../core/pack';
 import { fullRect, newBuf, uid, type Buf } from '../core/pixels';
 import { addLayer, compositeRect, type Layer, type TexDoc } from '../core/layers';
-import { resolveModel, type ModelJson } from '../core/model';
+import { assetPath, resolveModel, type ModelJson } from '../core/model';
 import { modelIssues, parseModel } from '../core/modeledit';
 import { MANIFEST, usableVersions, type McVersion, type PackFormat, type VanillaIndex } from '../core/vanilla';
 import { safePath, text, utf8, ZipReader, ZipWriter } from '../core/zip';
 import type { Job } from '../worker/vanilla.worker';
-import { db, type FileRec, type ProjectRec } from './db';
+import { db, type BackupRec, type FileRec, type ProjectRec } from './db';
 import { engine } from './engine';
-import { app, setApp } from './store';
+import { modeler } from './modeler';
+import { app, setApp, toast } from './store';
 import { drawThumb } from '../ui/thumbs';
 
 const pause = () => new Promise<void>((r) => setTimeout(r));
@@ -53,7 +54,7 @@ function runJob(job: Job): Promise<VanillaIndex> {
     w.postMessage(job);
   });
 }
-async function withBusy<T>(text: string, f: () => Promise<T>): Promise<T> { setApp({ busy: { text } }); try { return await f(); } finally { setApp({ busy: null }); } }
+export async function withBusy<T>(text: string, f: () => Promise<T>): Promise<T> { setApp({ busy: { text } }); try { return await f(); } finally { setApp({ busy: null }); } }
 export async function installVersion(id: string): Promise<VanillaIndex> {
   const have = (await db.vanilla(id))?.index;
   if (have) return have;
@@ -87,16 +88,15 @@ export async function duplicateProject(id: string) {
 export async function setProjectVersion(v: VanillaIndex) {
   const rec = engine.rec!;
   await engine.flush();
+  if (Object.keys(rec.tags).length || engine.files.size) await withBusy('Sauvegarde du projet…', () => backup(`Avant passage en ${v.label}`));
   await db.putProject({ ...rec, version: v.id, format: v.format });
   await engine.open(rec.id);
 }
 
 // --- Format .nxts : une archive ZIP (JSON + PNG) lisible par n'importe quel outil ---
 const NXTS = 1;
-export async function exportProject(id: string) {
-  const rec = await db.project(id);
-  if (!rec) return;
-  await withBusy('Préparation du projet…', async () => {
+async function projectBlob(rec: ProjectRec): Promise<Blob> {
+    const id = rec.id;
     const z = new ZipWriter(), docs: unknown[] = [];
     const { icon, ...meta } = rec;
     for (const p of await db.docPaths(id)) {
@@ -109,16 +109,45 @@ export async function exportProject(id: string) {
     await db.eachFile(id, (f) => { z.add(`files/${f.path}`, f.data); if (f.own) own.push(f.path); });
     if (icon) z.add('icon.png', icon);
     z.add('nxts.json', utf8(JSON.stringify({ format: NXTS, app: 'Noxara Texture Studio', project: meta, docs, own })));
-    download(z.end(), `${slug(rec.name)}.nxts`);
-  });
+    return z.end();
 }
-export async function importProject(file: Blob): Promise<string> {
+export async function exportProject(id: string) {
+  const rec = await db.project(id);
+  if (rec) await withBusy('Préparation du projet…', async () => download(await projectBlob(rec), `${slug(rec.name)}.nxts`));
+}
+
+// --- Sauvegardes : des copies complètes du projet, gardées dans le navigateur ---
+const AUTO_BACKUPS = 4;
+export async function backup(label: string, auto = true) {
+  const rec = engine.rec;
+  if (!rec) return;
+  await engine.flush();
+  const b = await projectBlob(rec), m: BackupRec = { id: uid(), project: rec.id, name: rec.name, at: Date.now(), label, auto, size: b.size };
+  try { await db.putBackup(m, await b.arrayBuffer()); } catch (e) { throw new Error(`Sauvegarde impossible, rien n’a été modifié : ${(e as Error)?.name === 'QuotaExceededError' ? 'le stockage du navigateur est plein. Supprimez d’anciennes sauvegardes dans Stockage.' : (e as Error)?.message ?? e}`); }
+  for (const o of (await db.backups()).filter((k) => k.project === rec.id && k.auto).slice(AUTO_BACKUPS)) await db.deleteBackup(o.id);
+}
+/** Une copie par jour de travail, en arrière-plan ; les gros packs importés en sont dispensés. */
+export async function dailyBackup() {
+  const rec = engine.rec;
+  if (!rec || !Object.keys(rec.tags).length || [...engine.files.values()].reduce((s, f) => s + f.size, 0) > 40e6) return;
+  const last = (await db.backups()).find((b) => b.project === rec.id);
+  if (!last || (Date.now() - last.at > 864e5 && rec.updatedAt > last.at)) await backup('Automatique du jour').catch((e) => toast(e.message, 'error'));
+}
+const day = (t: number) => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+/** Une sauvegarde s'ouvre toujours comme un nouveau projet : l'actuel n'est jamais écrasé. */
+export async function restoreBackup(b: BackupRec): Promise<string> {
+  const d = await db.backupData(b.id);
+  if (!d) throw new Error('Sauvegarde introuvable.');
+  return importProject(new Blob([d]), `${b.name} (${day(b.at)})`);
+}
+export async function downloadBackup(b: BackupRec) { const d = await db.backupData(b.id); if (d) download(new Blob([d]), `${slug(b.name)}-${new Date(b.at).toISOString().slice(0, 10)}.nxts`); }
+export async function importProject(file: Blob, name?: string): Promise<string> {
   return withBusy('Ouverture du projet…', async () => {
     const z = await ZipReader.open(file), head = await z.read('nxts.json');
     if (!head) throw new Error('Ce fichier n’est pas un projet Noxara Texture Studio.');
     const j = JSON.parse(text(head)) as { format: number; project: ProjectRec; docs: (Omit<TexDoc, 'layers'> & { layers: (Omit<Layer, 'buf' | 'mask'> & { buf?: string; mask?: string })[] })[]; own: string[] };
     if (j.format > NXTS) throw new Error('Ce projet vient d’une version plus récente de l’application. Rechargez la page pour la mettre à jour.');
-    const rec: ProjectRec = { ...j.project, id: uid(), updatedAt: Date.now(), icon: (await z.read('icon.png')) ?? undefined };
+    const rec: ProjectRec = { ...j.project, id: uid(), ...(name && { name }), updatedAt: Date.now(), icon: (await z.read('icon.png')) ?? undefined };
     const own = new Set(j.own);
     let batch: FileRec[] = [];
     for (const p of z.entries.keys()) if (p.startsWith('files/')) {
@@ -214,6 +243,7 @@ export async function runImport(plan: ImportPlan) {
   const list = plan.items.filter((i) => i.decision !== 'skip');
   await withBusy('Importation…', async () => {
     await engine.flush();
+    if (list.some((i) => i.conflict)) await backup('Avant import');
     let batch: { path: string; data: Uint8Array }[] = [];
     for (let i = 0; i < list.length; i++) {
       const it = list[i], data = await it.read();
@@ -254,17 +284,32 @@ export async function decodeImage(f: Blob): Promise<Buf> {
 }
 
 // --- Export du resource pack ---
-export type ExportMode = 'changes' | 'full';
+export type ExportMode = 'changes' | 'full' | 'selection';
+/** Fichiers dont dépendent des ressources : textures, modèles et leurs parents, états de bloc. */
+export function filesOf(keys: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const k of keys) {
+    const r = engine.byKey.get(k);
+    if (!r) continue;
+    for (const p of r.textures) { out.add(p); out.add(`${p}.mcmeta`); }
+    if (r.kind === 'texture') continue;
+    out.add(assetPath(r.id, 'blockstates'));
+    out.add(assetPath(r.id, 'blockstates').replace('/blockstates/', '/items/'));
+    for (const id of modeler.refs(r)) for (let m: string | undefined = id; m; ) { const p: string = assetPath(m, 'models'); if (out.has(p)) break; out.add(p); m = (engine.json(p) as ModelJson | null)?.parent; }
+  }
+  return out;
+}
 export interface ExportPlan { files: { path: string; kind: 'edited' | 'imported' | 'meta' }[]; issues: Issue[]; edited: number; imported: number }
 const meta = () => buildMcmeta(engine.jsonText('pack.mcmeta'), { description: engine.rec!.description || engine.rec!.name, format: engine.rec!.format });
 
-export function planExport(mode: ExportMode): ExportPlan {
+export function planExport(mode: ExportMode, keys: string[] = []): ExportPlan {
   const rec = engine.rec!, files: ExportPlan['files'] = [], issues: Issue[] = [];
-  const edited = Object.entries(rec.tags).filter(([, t]) => t.modified).map(([p]) => p), set = new Set(edited);
+  const only = mode === 'selection' ? filesOf(keys) : null;
+  const edited = Object.entries(rec.tags).filter(([p, t]) => t.modified && (!only || only.has(p))).map(([p]) => p), set = new Set(edited);
   for (const p of edited) files.push({ path: p, kind: 'edited' });
   for (const [p, f] of engine.files) {
     if (set.has(p) || p === 'pack.mcmeta' || p === 'pack.png') continue;
-    if (f.own || mode === 'full') files.push({ path: p, kind: f.own ? 'edited' : 'imported' });
+    if (only ? only.has(p) : f.own || mode === 'full') files.push({ path: p, kind: f.own ? 'edited' : 'imported' });
   }
   for (const f of files) {
     const bad = checkPath(f.path);
@@ -288,15 +333,15 @@ export function planExport(mode: ExportMode): ExportPlan {
   }
   const old = engine.jsonText('pack.mcmeta'), m = old ? readMcmeta(old) : null;
   if (m && (m.max < rec.format.major || m.min > rec.format.major)) issues.push({ level: 'warn', path: 'pack.mcmeta', text: `Le pack importé visait le format ${m.min === m.max ? m.min : `${m.min} à ${m.max}`} ; l’export déclare aussi le format ${rec.format.major} (${rec.version}). Certains fichiers ont pu changer d’emplacement entre ces versions.` });
-  if (!files.length) issues.push({ level: 'info', path: '', text: 'Aucune modification pour l’instant : le pack ne contiendra que ses métadonnées.' });
+  if (!files.length) issues.push({ level: 'info', path: '', text: only ? 'Rien de modifié dans cette sélection : le pack ne contiendra que ses métadonnées.' : 'Aucune modification pour l’instant : le pack ne contiendra que ses métadonnées.' });
   const rank = { error: 0, warn: 1, info: 2 };
   issues.sort((a, b) => rank[a.level] - rank[b.level]);
   return { files, issues, edited: files.filter((f) => f.kind === 'edited').length, imported: files.filter((f) => f.kind === 'imported').length };
 }
-export async function buildPack(mode: ExportMode): Promise<Blob> {
+export async function buildPack(mode: ExportMode, keys?: string[]): Promise<Blob> {
   engine.commitFloat();
   await engine.flush();
-  const rec = engine.rec!, plan = planExport(mode), z = new ZipWriter();
+  const rec = engine.rec!, plan = planExport(mode, keys), z = new ZipWriter();
   z.add('pack.mcmeta', utf8(meta()));
   z.add('pack.png', rec.icon ?? (await defaultIcon()));
   for (let i = 0; i < plan.files.length; i++) {
@@ -311,8 +356,8 @@ export async function buildPack(mode: ExportMode): Promise<Blob> {
   }
   return z.end();
 }
-export async function exportPack(mode: ExportMode) {
-  await withBusy('Création du pack…', async () => download(await buildPack(mode), `${slug(engine.rec!.name)}.zip`));
+export async function exportPack(mode: ExportMode, keys?: string[]) {
+  await withBusy('Création du pack…', async () => download(await buildPack(mode, keys), `${slug(engine.rec!.name)}.zip`));
 }
 async function defaultIcon(): Promise<Uint8Array> {
   const c = document.createElement('canvas');

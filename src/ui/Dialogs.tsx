@@ -1,19 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, HardDriveDownload, Trash2 } from 'lucide-react';
 import { frameSize } from '../core/animation';
 import { checkSize, INTERPOLATIONS, resizeBuf, RESOLUTIONS, type Interp } from '../core/ops';
 import { decodePNG, isPng } from '../core/png';
 import { hexToRgb, rgbToHex, type Buf } from '../core/pixels';
 import { modeler } from '../state/modeler';
 import type { McVersion, VanillaIndex } from '../core/vanilla';
-import { db } from '../state/db';
+import { db, type BackupRec, type VersionRec } from '../state/db';
+import { composite } from '../core/layers';
+import { allow, canInstall, clash, forgetFolder, install, packName, pickFolder, savedFolder } from '../state/install';
 import { engine } from '../state/engine';
-import { archiveVersion, createProject, decodeImage, exportPack, exportProject, installArchive, installFolder, installVersion, listVersions, pickFiles, planExport, renderIcon, runImport, setProjectVersion, type Decision, type ExportMode, type ImportPlan } from '../state/io';
-import { closeDialog, openDialog, setApp, toast, useApp } from '../state/store';
+import { archiveVersion, backup, createProject, downloadBackup, restoreBackup, withBusy, decodeImage, exportPack, exportProject, installArchive, installFolder, installVersion, listVersions, pickFiles, planExport, renderIcon, runImport, setProjectVersion, type Decision, type ExportMode, type ImportPlan } from '../state/io';
+import { bump, closeDialog, openDialog, setApp, toast, useApp } from '../state/store';
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
 import { drawFlat } from './thumbs';
 import { GesturesDialog } from './Actions';
+import { ApplyDialog, QuickDialog } from './Library';
+import { COMMANDS } from './commands';
 import { ModelJsonDialog, NewTexDialog, TexPickDialog } from './Model';
 
 const fail = (e: unknown) => toast((e as Error).message || String(e), 'error');
@@ -71,19 +75,42 @@ function ImportDialog({ plan: first }: { plan: ImportPlan }) {
       {cmp && <figure className="cmp"><div><BufThumb b={cmp.a} size={160} /><figcaption>Dans le projet · {cmp.a?.w}×{cmp.a?.h}</figcaption></div><div><BufThumb b={cmp.b} size={160} /><figcaption>À importer · {cmp.b?.w}×{cmp.b?.h}</figcaption></div></figure>}</section>}
   </Dialog>;
 }
-function ExportDialog() {
-  const [mode, setMode] = useState<ExportMode>([...engine.files.values()].some((f) => !f.own) ? 'full' : 'changes'), [desc, setDesc] = useState(engine.rec!.description), [icon, setIcon] = useState<Buf | null>(null);
-  const p = planExport(mode), errs = p.issues.filter((i) => i.level === 'error').length;
+function ExportDialog({ keys }: { keys: string[] | null }) {
+  const [mode, setMode] = useState<ExportMode>(keys ? 'selection' : [...engine.files.values()].some((f) => !f.own) ? 'full' : 'changes'), [desc, setDesc] = useState(engine.rec!.description), [icon, setIcon] = useState<Buf | null>(null), [dir, setDir] = useState<Awaited<ReturnType<typeof savedFolder>>>(null);
+  const p = planExport(mode, keys ?? undefined), errs = p.issues.filter((i) => i.level === 'error').length, warns = p.issues.filter((i) => i.level === 'warn').length;
   const setIc = (b: Uint8Array) => { engine.rec!.icon = b; engine.touchRec(); setIcon(decodePNG(b)); };
-  useEffect(() => { void (async () => setIcon(decodePNG(engine.rec!.icon ?? (await renderIcon()))))(); }, []);
-  return <Dialog title="Exporter" wide footer={<><button type="button" className="btn" onClick={() => { closeDialog(); void engine.flush().then(() => exportProject(engine.rec!.id)).catch(fail); }}>Projet modifiable (.nxts)</button><button type="button" className="btn pri" data-testid="export-zip" onClick={() => { engine.rec!.description = desc; engine.touchRec(); closeDialog(); exportPack(mode).then(() => toast('Pack créé. Placez le .zip dans le dossier resourcepacks de Minecraft.', 'ok'), fail); }}>{errs ? 'Exporter malgré tout' : 'Exporter le pack .zip'}</button></>}>
+  useEffect(() => { void savedFolder().then(setDir); void (async () => setIcon(decodePNG(engine.rec!.icon ?? (await renderIcon()))))(); }, []);
+  const ready = () => { engine.rec!.description = desc; engine.touchRec(); };
+  const put = async (s: NonNullable<typeof dir>) => { try { const r = await install(s, mode, keys ?? undefined); openDialog('installed', { ...r, dir: s.dir.name }); } catch (e) { fail(e); } };
+  const go = async () => {
+    try {
+      const s = dir ?? (await pickFolder());
+      if (!s) return;
+      setDir(s);
+      if (!(await allow(s))) { toast('Accès au dossier refusé : rien n’a été écrit. Le ZIP reste disponible.', 'error'); return; }
+      ready();
+      if (await clash(s)) { openDialog('confirm', { title: `Remplacer ${packName()} ?`, text: `Un fichier de ce nom existe déjà dans « ${s.dir.name} » et ne vient pas de cette application. Son contenu sera perdu.`, ok: 'Remplacer', run: () => void put(s) }); return; }
+      closeDialog();
+      await put(s);
+    } catch (e) { fail(e); }
+  };
+  return <Dialog title="Exporter" wide footer={<><button type="button" className="btn" onClick={() => { closeDialog(); void engine.flush().then(() => exportProject(engine.rec!.id)).catch(fail); }}>Projet modifiable (.nxts)</button>{canInstall() && <button type="button" className="btn" data-testid="install" onClick={() => void go()}><HardDriveDownload /> Installer dans Minecraft</button>}<button type="button" className="btn pri" data-testid="export-zip" onClick={() => { ready(); closeDialog(); exportPack(mode, keys ?? undefined).then(() => openDialog('installed', { name: packName() }), fail); }}>{errs ? 'Exporter malgré tout' : 'Exporter le pack .zip'}</button></>}>
     <div className="exp"><div className="icon"><BufThumb b={icon} size={96} /><button type="button" className="link" onClick={async () => { const [f] = await pickFiles({ accept: 'image/*', multiple: false }); if (f) try { const i = await decodeImage(f.file); setIc(encodePNG(i.w === i.h && i.w <= 512 ? i : resizeBuf(i, 128, 128, 'area'))); } catch (e) { fail(e); } }}>Choisir une image</button><button type="button" className="link" onClick={async () => setIc(await renderIcon())}>Rendu de « {engine.res?.name} »</button></div>
       <div className="grow"><label className="field"><span>Description en jeu</span><input value={desc} maxLength={200} placeholder={engine.rec!.name} onChange={(e) => setDesc(e.target.value)} /></label>
-        <Seg label="Contenu" value={mode} onChange={setMode} options={[['changes', 'Modifications seules'], ['full', 'Pack complet']]} />
-        <p className="note">{mode === 'full' ? 'Tout le pack importé, avec vos retouches par-dessus. Les fichiers non modifiés sont recopiés à l’identique.' : 'Uniquement vos textures et modèles modifiés. Minecraft complète avec ses propres ressources.'} Les textures Vanilla intactes ne sont jamais incluses.</p>
-        <p>{p.edited} modifié{p.edited > 1 ? 's' : ''}{mode === 'full' && `, ${p.imported} repris du pack importé`} · Minecraft {engine.rec!.version}, format {engine.rec!.format.major}</p></div></div>
-    <section><h3>Vérifications</h3>{p.issues.length ? <ul className="issues">{p.issues.slice(0, 80).map((i, k) => <li key={k} className={`issue ${i.level}`}>{i.path && <code>{i.path.replace('assets/minecraft/', '')}</code>} {i.text}</li>)}{p.issues.length > 80 && <li>et {p.issues.length - 80} autres…</li>}</ul> : <p className="issue ok">Chemins, dimensions, modèles et métadonnées : aucun problème détecté.</p>}</section>
+        <Seg label="Contenu" value={mode} onChange={setMode} options={[['changes', 'Modifications'], ['full', 'Pack complet'], ...(keys ? [['selection', `Sélection (${keys.length})`] as [ExportMode, string]] : [])]} />
+        <p className="note">{mode === 'full' ? 'Tout le pack importé, avec vos retouches par-dessus. Les fichiers non modifiés sont recopiés à l’identique.' : mode === 'selection' ? 'Les ressources cochées, avec les modèles dont elles dépendent.' : 'Uniquement vos textures et modèles modifiés. Minecraft complète avec ses propres ressources.'} Les textures Vanilla intactes ne sont jamais incluses.</p>
+        <p>{p.edited} modifié{p.edited > 1 ? 's' : ''}{mode !== 'changes' && `, ${p.imported} repris du pack importé`} · Minecraft {engine.rec!.version}, format {engine.rec!.format.major}</p>
+        {canInstall() && !dir && /Windows/.test(navigator.userAgent) && <p className="note">Installation directe : Chrome et Edge refusent le dossier <code>%APPDATA%\.minecraft</code>. Elle fonctionne si votre instance est ailleurs (Prism, CurseForge, dossier de jeu personnalisé). Sinon, prenez le ZIP.</p>}
+        {canInstall() && dir && <p className="note">Dossier d’installation : « {dir.dir.name} ». <button type="button" className="link" onClick={() => void pickFolder().then((s) => s && setDir(s), fail)}>Changer</button> · <button type="button" className="link" onClick={() => void forgetFolder().then(() => setDir(null))}>Oublier</button></p>}</div></div>
+    <section><h3>Vérifications {p.issues.length > 0 && <span>{errs} erreur{errs > 1 ? 's' : ''}, {warns} avertissement{warns > 1 ? 's' : ''}</span>}</h3>{p.issues.length ? <ul className="issues">{p.issues.slice(0, 80).map((i, k) => <li key={k} className={`issue ${i.level}`}>{i.path && <code>{i.path.replace('assets/minecraft/', '')}</code>} {i.text}</li>)}{p.issues.length > 80 && <li>et {p.issues.length - 80} autres…</li>}</ul> : <p className="issue ok">Chemins, dimensions, modèles et métadonnées : aucun problème détecté.</p>}</section>
   </Dialog>;
+}
+/** Après l'export : ce qui a réellement été fait, puis les gestes qui restent à faire dans le jeu. */
+function Installed({ name, size, dir }: { name: string; size?: number; dir?: string }) {
+  const win = /Windows/.test(navigator.userAgent), mac = /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints, path = win ? '%APPDATA%\\.minecraft\\resourcepacks' : mac ? '~/Library/Application Support/minecraft/resourcepacks' : '~/.minecraft/resourcepacks';
+  return <Dialog title={dir ? 'Pack installé' : 'Pack téléchargé'} footer={<button type="button" className="btn pri" onClick={closeDialog}>Terminé</button>}>
+    {dir ? <p>{name} ({Math.max(1, Math.round(size! / 1024))} Ko) a été écrit dans « {dir} », puis relu pour vérification.</p> : <><p>{name} est dans vos téléchargements. Déplacez-le, sans le décompresser, dans ce dossier :</p><div className="row"><code className="grow">{path}</code><button type="button" className="chip" onClick={() => void navigator.clipboard?.writeText(path).then(() => toast('Chemin copié.', 'ok'))}>Copier</button></div><p className="note">{win ? 'Touche Windows + R, collez ce chemin, puis Entrée. ' : ''}Dans Minecraft, le bouton « Ouvrir le dossier des packs » y mène aussi.</p></>}
+    <ol className="steps"><li>Dans Minecraft : Options, puis Packs de ressources.</li><li>Passez « {name.replace(/\.zip$/, '')} » dans les packs sélectionnés, puis Terminé.</li><li>Pack déjà actif ? F3 + T recharge les textures.</li></ol></Dialog>;
 }
 function ResizeDialog() {
   const d = engine.doc!, f = frameSize(d.w, d.h, d.anim), [w, setW] = useState(f.fw), [h, setH] = useState(f.fh), [mode, setMode] = useState<Interp>('nearest'), [scope, setScope] = useState<'one' | 'res'>('one'), [link, setLink] = useState(true);
@@ -107,14 +134,25 @@ function ResizeDialog() {
     {issues.map((i) => <p key={i.text} className={`issue ${i.level}`}>{i.text}</p>)}<p className="note">Tous les calques et masques sont redimensionnés séparément. L’opération est annulable.</p>
   </Dialog>;
 }
-function SettingsDialog() {
-  const s = useApp(), [van, setVan] = useState<VanillaIndex[]>([]), [use, setUse] = useState<StorageEstimate>({}), [kept, setKept] = useState<boolean | null>(null);
-  const load = () => { void db.vanillaList().then(setVan); void navigator.storage?.estimate?.().then(setUse); void navigator.storage?.persisted?.().then(setKept); };
+const mo = (n: number) => (n < 1e6 ? `${Math.max(n ? 1 : 0, Math.round(n / 1e3))} Ko` : `${(n / 1e6).toFixed(1).replace('.', ',')} Mo`);
+/** Place occupée par projet, sauvegardes et versions de Minecraft, avec de quoi la libérer. */
+function Storage() {
+  const [van, setVan] = useState<VanillaIndex[]>([]), [use, setUse] = useState<StorageEstimate>({}), [kept, setKept] = useState<boolean | null>(null), [proj, setProj] = useState<{ id: string; name: string; layers: number; files: number; versions: number }[]>([]), [bks, setBks] = useState<BackupRec[]>([]);
+  const load = () => { void db.vanillaList().then(setVan); void db.backups().then(setBks); void Promise.all([db.projects(), db.usage()]).then(([l, u]) => setProj(l.map((p) => ({ id: p.id, name: p.name, ...(u[p.id] ?? { layers: 0, files: 0, versions: 0 }) })))); void navigator.storage?.estimate?.().then(setUse); void navigator.storage?.persisted?.().then(setKept); };
   useEffect(load, []);
-  return <Dialog title="Paramètres">
+  const when = (t: number) => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return <><section><h3>Stockage local</h3><p>{use.usage != null ? `${(use.usage / 1e6).toFixed(0)} Mo utilisés${use.quota ? ` sur ${(use.quota / 1e9).toFixed(0)} Go autorisés` : ''}.` : ''} {kept === false && <button type="button" className="link" onClick={async () => setKept((await navigator.storage.persist?.()) ?? null)}>Demander un stockage permanent</button>}{kept && 'Le navigateur ne l’effacera pas de lui-même.'}</p>
+      <ul className="conf">{proj.map((p) => <li key={p.id}><span>{p.name}</span><small>{mo(p.layers)} de calques · {mo(p.files)} de fichiers · {mo(p.versions)} d’anciennes versions</small></li>)}
+        {van.map((v) => <li key={v.id}><span>Minecraft {v.label}</span><small>{Object.keys(v.textures).length} textures · {mo(v.size)}</small><Btn tip={`Supprimer les ressources ${v.label}`} className="sm" disabled={engine.rec?.version === v.id} onClick={async () => { await db.deleteVanilla(v.id); load(); }}><Trash2 /></Btn></li>)}</ul></section>
+    <section><h3>Sauvegardes <span>{bks.length}</span></h3><p className="note">Copies complètes, faites une fois par jour et avant chaque import, fusion ou changement de version. Restaurer crée un nouveau projet.</p>
+      {engine.rec && <div className="row"><button type="button" className="btn" onClick={() => void withBusy('Sauvegarde…', () => backup('Manuelle', false)).then(() => { load(); toast('Sauvegarde créée sur cet appareil.', 'ok'); }, fail)}>Sauvegarder « {engine.rec.name} »</button></div>}
+      <ul className="conf">{bks.map((b) => <li key={b.id}><span>{b.name}</span><small>{b.label} · {when(b.at)} · {mo(b.size)}</small><button type="button" className="link" onClick={async () => { try { const id = await restoreBackup(b); closeDialog(); await engine.open(id); toast('Sauvegarde ouverte dans un nouveau projet.', 'ok'); } catch (e) { fail(e); } }}>Restaurer</button><Btn tip="Télécharger" className="sm" onClick={() => void downloadBackup(b)}><Download /></Btn><Btn tip="Supprimer la sauvegarde" className="sm" onClick={async () => { await db.deleteBackup(b.id); load(); }}><Trash2 /></Btn></li>)}</ul></section></>;
+}
+function SettingsDialog() {
+  const s = useApp();
+  return <Dialog title="Paramètres et stockage" wide>
     <section><h3>Interface</h3><p className="note">Les réglages de dessin et d’affichage sont dans Actions, onglet Préf.</p><div className="row wrap"><button type="button" className="btn" onClick={() => openDialog('gestures')}>Commandes gestuelles</button><button type="button" className="btn" disabled={!Object.keys(s.pos).length} onClick={() => setApp({ pos: {}, panelWidth: 300 })}>Remettre les panneaux à leur place</button></div></section>
-    <section><h3>Stockage local</h3><p>{use.usage != null ? `${(use.usage / 1e6).toFixed(0)} Mo utilisés${use.quota ? ` sur ${(use.quota / 1e9).toFixed(0)} Go autorisés` : ''}.` : ''} {kept === false && <button type="button" className="link" onClick={async () => setKept((await navigator.storage.persist?.()) ?? null)}>Demander un stockage permanent</button>}{kept && 'Le navigateur ne l’effacera pas de lui-même.'}</p>
-      <ul className="conf">{van.map((v) => <li key={v.id}><span>Minecraft {v.label}</span><small>{Object.keys(v.textures).length} textures · {(v.size / 1e6).toFixed(1)} Mo</small><Btn tip={`Supprimer les ressources ${v.label}`} className="sm" disabled={engine.rec?.version === v.id} onClick={async () => { await db.deleteVanilla(v.id); load(); }}><Trash2 /></Btn></li>)}</ul></section>
+    <Storage />
     <p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets ne quittent jamais cet appareil. Logiciel non officiel, sans lien avec Mojang ni Microsoft.</p>
   </Dialog>;
 }
@@ -132,18 +170,29 @@ function TintDialog({ color }: { color: string }) {
     <button type="button" className="choice" onClick={() => { const rec = engine.rec!; rec.keepTint = [...(rec.keepTint ?? []), r.key]; engine.touchRec(); closeDialog(); }}><b>Garder la teinte du biome</b><small>L’herbe varie selon les biomes. Les couleurs vives y seront approchées.</small></button>
   </Dialog>;
 }
+/** Une ancienne version à côté de l'actuelle, avant de la reprendre. */
+function VersionDialog({ v }: { v: VersionRec }) {
+  const old = useMemo(() => { const d = engine.versionDoc(v); return composite(d); }, [v]), now = engine.display(v.path);
+  return <Dialog title={v.label} footer={<><button type="button" className="btn" onClick={() => { closeDialog(); void db.deleteVersion(v).then(() => bump('history')); }}>Supprimer</button><button type="button" className="btn pri" onClick={() => { closeDialog(); engine.restoreVersion(v).then(() => toast('Version restaurée. Vous pouvez annuler.', 'ok'), fail); }}>Restaurer</button></>}>
+    <p>{v.path.split('/').pop()} · {new Date(v.at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })} · {v.layers.length} calque{v.layers.length > 1 ? 's' : ''}</p>
+    <figure className="cmp"><div><BufThumb b={old} size={180} /><figcaption>Cette version · {v.w}×{v.h}</figcaption></div><div><BufThumb b={now} size={180} /><figcaption>Maintenant{now && ` · ${now.w}×${now.h}`}</figcaption></div></figure></Dialog>;
+}
 export function Dialogs() {
   const d = useApp((s) => s.dialog), data = useApp((s) => s.dialogData);
   switch (d) {
     case 'new': return <NewProject />;
     case 'vanilla': return <VanillaDialog />;
     case 'import': return <ImportDialog plan={data as ImportPlan} />;
-    case 'export': return <ExportDialog />;
+    case 'export': return <ExportDialog keys={Array.isArray(data) ? (data as string[]) : null} />;
+    case 'installed': return <Installed {...(data as Parameters<typeof Installed>[0])} />;
     case 'resize': return engine.doc ? <ResizeDialog /> : null;
     case 'tint': return engine.res ? <TintDialog color={data as string} /> : null;
     case 'texpick': return engine.me ? <TexPickDialog data={data as Parameters<typeof TexPickDialog>[0]['data']} /> : null;
     case 'newtex': return engine.me ? <NewTexDialog /> : null;
     case 'modeljson': return engine.me ? <ModelJsonDialog /> : null;
+    case 'quick': return engine.rec ? <QuickDialog commands={COMMANDS} /> : null;
+    case 'apply': return <ApplyDialog keys={data as string[]} />;
+    case 'version': return <VersionDialog v={data as VersionRec} />;
     case 'gestures': return <GesturesDialog />;
     case 'settings': return <SettingsDialog />;
     case 'help': return <Help />;

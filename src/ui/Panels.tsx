@@ -1,40 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Pause, Play, Plus, Search, Trash2 } from 'lucide-react';
-import { CATEGORIES, type Category, type Resource } from '../core/library';
+import { useEffect, useMemo, useState } from 'react';
+import { Copy, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { editFrames, frameSize } from '../core/animation';
 import { checkSize } from '../core/ops';
-import { fold } from '../core/frnames';
 import { engine } from '../state/engine';
-import { openDialog, setApp, useApp } from '../state/store';
-import { Btn, BufThumb, ResThumb, Select, Toggle } from './bits';
-
-const ROW = 52;
-/** Liste virtualisée : seules les lignes visibles existent et décodent leur vignette. */
-export function LibraryPanel() {
-  const rev = useApp((s) => s.rev.library), docs = useApp((s) => s.rev.docs);
-  const [q, setQ] = useState(''), [cat, setCat] = useState<Category | 'all' | 'modified'>('blocks'), [top, setTop] = useState(0), [h, setH] = useState(600), box = useRef<HTMLDivElement>(null);
-  const tags = engine.rec?.tags ?? {}, isMod = (r: Resource) => r.textures.some((p) => tags[p]?.modified || engine.files.get(p)?.own);
-  const list = useMemo(() => {
-    const w = fold(q).split(/\s+/).filter(Boolean);
-    return engine.lib.filter((r) => (w.length || cat === 'all' || (cat === 'modified' ? isMod(r) : r.category === cat)) && w.every((k) => r.search.includes(k)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, cat, rev, cat === 'modified' ? docs : 0]);
-  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const r of engine.lib) c[r.category] = (c[r.category] ?? 0) + 1; return c; }, [rev]);
-  useEffect(() => { const el = box.current!, ro = new ResizeObserver(() => setH(el.clientHeight)); ro.observe(el); return () => ro.disconnect(); }, []);
-  useEffect(() => { box.current!.scrollTop = 0; setTop(0); }, [q, cat]);
-  const a = Math.max(0, Math.floor(top / ROW) - 3), b = Math.min(list.length, Math.ceil((top + h) / ROW) + 3);
-  const size = (r: Resource) => { const s = engine.size(r.textures[0]); return s ? `${s.w}×${s.h}` : ''; };
-  return <div className="panel-body lib">
-    <div className="search"><Search /><input type="search" placeholder="Terre, diamond sword, creeper…" aria-label="Rechercher une ressource" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-    <div className="cats" role="group" aria-label="Catégories">{([['all', 'Tout'], ['modified', 'Modifiés'], ...Object.entries(CATEGORIES)] as [Category | 'all' | 'modified', string][]).filter(([k]) => k === 'all' || k === 'modified' || counts[k]).map(([k, v]) => <button key={k} type="button" aria-pressed={cat === k} className={cat === k ? 'on' : ''} onClick={() => setCat(k)}>{v}</button>)}</div>
-    <div className="vlist" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} data-testid="library-list"><div style={{ height: list.length * ROW }}>
-      {list.slice(a, b).map((r, i) => <button key={r.key} type="button" className={`row ${engine.res?.key === r.key ? 'on' : ''}`} style={{ top: (a + i) * ROW }} title={r.textures.join('\n')} onClick={() => void engine.openResource(r.key).then(() => setApp({ tab: 'layers' }))}>
-        <ResThumb r={r} k={isMod(r) ? docs : 0} /><span className="txt"><b>{r.name}</b><small>{r.kind === 'texture' ? r.id.replace(/^assets\/[^/]+\/textures\//, '') : r.id}</small></span><span className="meta">{size(r)}{isMod(r) && <em>modifié</em>}</span>
-      </button>)}
-    </div>{!list.length && <p className="empty">{engine.lib.length ? 'Aucune ressource ne correspond.' : 'La bibliothèque est vide. Chargez une version de Minecraft ou importez un pack.'}{!engine.lib.length && <button type="button" className="btn" onClick={() => openDialog('vanilla')}>Charger une version</button>}</p>}</div>
-    <p className="foot">{list.length} ressources · Minecraft {engine.vanilla?.label ?? engine.rec?.version ?? '—'}</p>
-  </div>;
-}
+import { composite } from '../core/layers';
+import { db, type VersionRec } from '../state/db';
+import { openDialog, setApp, toast, useApp } from '../state/store';
+import { Btn, BufThumb, Select, Toggle } from './bits';
 
 export function PropsPanel() {
   useApp((s) => s.rev.docs + s.rev.model + s.rev.frame);
@@ -87,10 +59,16 @@ function FrameThumb({ path, i }: { path: string; i: number }) {
 }
 
 export function HistoryPanel() {
-  useApp((s) => s.rev.history);
-  const { entries, pos } = engine.history;
+  const rev = useApp((s) => s.rev.history), tex = engine.tex, saving = useApp((s) => s.saving);
+  const { entries, pos } = engine.history, [vs, setVs] = useState<VersionRec[]>([]);
+  useEffect(() => { let on = true; if (engine.rec && tex) void db.versions(engine.rec.id, tex).then((l) => { if (on) setVs(l); }); return () => { on = false; }; }, [tex, rev, saving === 'saved']);
   return <div className="panel-body hist">
+    <section className="vers"><div className="row"><h3 className="grow">Versions de {tex?.split('/').pop()?.replace('.png', '')}</h3><button type="button" className="chip" disabled={!engine.doc} onClick={() => void engine.keepVersion(tex!, 'Version gardée', false).then(() => toast('Version gardée.', 'ok'))}>Garder</button></div>
+      {vs.map((v) => <button key={v.id} type="button" className="ver" onClick={() => openDialog('version', v)}><VerThumb v={v} /><span className="txt"><b>{v.label}</b><small>{new Date(v.at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></span></button>)}
+      {!vs.length && <p className="note">Une version est gardée à chaque séance et avant les grosses opérations.</p>}</section>
+    <h3 className="steps-h">Étapes de cette séance</h3>
     <button type="button" className={pos === 0 ? 'on' : ''} onClick={() => engine.jump(0)}>État à l’ouverture</button>
-    {entries.map((e, i) => <button key={e.id} type="button" className={`${i + 1 === pos ? 'on' : ''} ${i >= pos ? 'future' : ''}`} onClick={() => engine.jump(i + 1)}><span>{e.label}</span><small>{e.paths.map((p) => p.split('/').pop()!.replace('.png', '')).slice(0, 3).join(', ')}</small></button>)}
+    {entries.map((e, i) => <button key={e.id} type="button" className={`${i + 1 === pos ? 'on' : ''} ${i >= pos ? 'future' : ''}`} onClick={() => engine.jump(i + 1)}><span>{e.label}</span><small>{e.paths.map((p) => p.split('/').pop()!.replace('.png', '')).slice(0, 3).join(', ')}{e.paths.length > 3 && ` +${e.paths.length - 3}`}</small></button>)}
   </div>;
 }
+function VerThumb({ v }: { v: VersionRec }) { const b = useMemo(() => composite(engine.versionDoc(v)), [v]); return <BufThumb b={b} size={34} />; }

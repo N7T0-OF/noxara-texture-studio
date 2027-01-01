@@ -18,6 +18,10 @@ export class History {
     const from = this.pos;
     this.entries.length = from;
     fn();
+    this.merge(label, from);
+  }
+  /** Réunit les étapes enregistrées depuis la position `from`. */
+  merge(label: string, from: number) {
     const l = this.entries.slice(from);
     if (l.length < 2) { if (l[0]) l[0].label = label; return; }
     this.entries.length = this.pos = from;

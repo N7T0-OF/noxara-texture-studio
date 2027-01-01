@@ -5,7 +5,8 @@ import { addLayer, applyMask, childrenOf, duplicateLayer, flattenVisible, groupL
 import { CATEGORIES, type Category, type Resource } from '../core/library';
 import { DIR_LABEL, DIRS } from '../core/model';
 import { engine } from '../state/engine';
-import { setApp, toast, useApp } from '../state/store';
+import { copyLayer, pasteLayer } from '../state/batch';
+import { openMenu, setApp, toast, useApp, type MenuItem } from '../state/store';
 import { tools } from '../state/tools';
 import { Background } from './Actions';
 import { Btn, BufThumb, Rename, ResThumb, Select, Slider } from './bits';
@@ -108,10 +109,25 @@ function LayerStack() {
       <Btn tip="Dupliquer le calque" className="sm" disabled={!act} onClick={() => withId('Duplication', (k, id) => duplicateLayer(k.layers, id))}><Copy /></Btn><Btn tip="Ajouter un masque" className="sm" disabled={!act || !!act.mask} onClick={() => tools.addMask()}><VenetianMask /></Btn>
       <Btn tip={act?.type === 'group' ? 'Fusionner le groupe' : 'Fusionner vers le bas'} className="sm" disabled={!act} onClick={merge}><Merge /></Btn><span className="grow" /><Btn tip="Supprimer le calque" className="sm" disabled={!act} onClick={del}><Trash2 /></Btn>
     </div>
-    <div role="list" aria-label="Calques">{rows(null, 0).map(([l, depth]) => <LayerRow key={l.id} l={l} d={d} depth={depth} rev={rev} grip={grip(l.id)} drop={drop?.id === l.id && drag !== l.id ? drop.pos : null} dragging={drag === l.id} />)}</div>
+    <div role="list" aria-label="Calques" onContextMenu={(e) => {
+      e.preventDefault();
+      const id = (e.target as HTMLElement).closest<HTMLElement>('[data-layer]')?.dataset.layer;
+      if (!id) return;
+      if (id !== d.activeId) { engine.commitFloat(); engine.touch(d.path, { activeId: id, editMask: false }); }
+      openMenu(e.clientX, e.clientY, layerMenu(del, merge));
+    }}>{rows(null, 0).map(([l, depth]) => <LayerRow key={l.id} l={l} d={d} depth={depth} rev={rev} grip={grip(l.id)} drop={drop?.id === l.id && drag !== l.id ? drop.pos : null} dragging={drag === l.id} />)}</div>
     {act && <LayerOptions key={act.id} l={act} />}
   </div>;
 }
+/** Copier, coller et appliquer un calque d'un bloc à l'autre. */
+const layerMenu = (del: () => unknown, merge: () => unknown): MenuItem[] => [
+  ['Copier le calque', () => { engine.layerClip = copyLayer(); toast('Calque copié avec ses réglages. Ouvrez une autre ressource pour le coller.', 'ok'); }],
+  ['Coller le calque', () => engine.layerClip && pasteLayer(engine.layerClip), !engine.layerClip],
+  ['Appliquer à d’autres blocs…', () => { setApp({ picked: [], tab: 'library' }); toast('Cochez les ressources, puis « Appliquer… ».'); }],
+  ['Dupliquer', () => ed('Duplication', (k) => { const r = duplicateLayer(k.layers, k.activeId); return { layers: r.layers, activeId: r.id }; })],
+  ['Fusionner vers le bas', merge],
+  ['Supprimer', del, false, true],
+];
 function LayerRow({ l, d, depth, rev, grip, drop, dragging }: { l: Layer; d: TexDoc; depth: number; rev: number; grip: object; drop: DropPos | null; dragging: boolean }) {
   const on = d.activeId === l.id, [ren, setRen] = useState(false);
   const patch = (label: string, p: Partial<Layer>) => ed(label, (k) => ({ layers: patchLayer(k.layers, l.id, p) }));
@@ -135,6 +151,8 @@ function LayerOptions({ l }: { l: Layer }) {
     <Select<BlendMode> label="Fusion" value={l.blend} options={BLEND_MODES} onChange={(blend) => patch('Mode de fusion', { blend })} />
     <div className="row"><button type="button" className={`chip ${l.clip ? 'on' : ''}`} aria-pressed={l.clip} onClick={() => patch('Écrêtage', { clip: !l.clip })}>Écrêter</button>{l.type === 'raster' && <button type="button" className={`chip ${l.alphaLock ? 'on' : ''}`} aria-pressed={l.alphaLock} title="Ne peindre que sur les pixels déjà opaques" onClick={() => patch('Verrou alpha', { alphaLock: !l.alphaLock })}>Verrou alpha</button>}<span className="grow" /><Btn tip="Plus d’actions" className="sm" on={more} onClick={() => setMore(!more)}><MoreHorizontal /></Btn></div>
     {more && <div className="acts">
+      <button type="button" onClick={() => { engine.layerClip = copyLayer(); toast('Calque copié avec ses réglages. Ouvrez une autre ressource pour le coller.', 'ok'); }}>Copier le calque</button><button type="button" disabled={!engine.layerClip} onClick={() => engine.layerClip && pasteLayer(engine.layerClip)}>Coller le calque</button>
+      <button type="button" onClick={() => { setApp({ picked: [], tab: 'library' }); toast('Cochez les ressources, puis « Appliquer… ».'); }}>Appliquer à d’autres blocs…</button>
       <button type="button" onClick={() => ed('Groupement', (k) => { const r = groupLayer(k.layers, l.id); return { layers: r.layers }; })}>Mettre dans un groupe</button>
       {l.type === 'group' && <button type="button" onClick={() => ed('Dégroupement', (k) => ({ layers: ungroup(k.layers, l.id), activeId: childrenOf(k.layers, l.id)[0]?.id ?? k.layers.find((x) => x.id !== l.id)?.id ?? '' }))}>Dégrouper</button>}
       {l.mask && <><button type="button" onClick={() => patch('Masque', { maskOn: l.maskOn === false })}>{l.maskOn === false ? 'Activer' : 'Désactiver'} le masque</button>{l.type === 'raster' && <button type="button" onClick={() => ed('Application du masque', (k) => ({ layers: k.layers.map((x) => (x.id === l.id ? applyMask(x) : x)), editMask: false }))}>Appliquer le masque</button>}<button type="button" onClick={() => ed('Suppression du masque', (k) => ({ layers: patchLayer(k.layers, l.id, { mask: null }), editMask: false }))}>Supprimer le masque</button></>}

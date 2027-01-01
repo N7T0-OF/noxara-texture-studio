@@ -7,10 +7,11 @@ import { openDialog, patchBrush, curBrush, setApp, toast, useApp, type PanelTab 
 import { modeler } from '../state/modeler';
 import { tools } from '../state/tools';
 import { ActionsPanel, TouchMenu } from './Actions';
-import { Btn, Floating, Seg } from './bits';
+import { Btn, CtxMenu, Floating, Seg } from './bits';
 import { LayersPanel } from './Layers';
 import { ModelPanel } from './Model';
-import { HistoryPanel, LibraryPanel, PropsPanel } from './Panels';
+import { LibraryPanel, ResNav } from './Library';
+import { HistoryPanel, PropsPanel } from './Panels';
 import { AdjustPanel, BrushPanel, ColorPanel, ContextBar, Rail, selectTool, ToolBtn } from './Tools';
 import { view2d, View2D } from './View2D';
 import { view3d, View3D, type Preset } from './View3D';
@@ -64,10 +65,11 @@ function BottomBar() {
   const V: [Preset, string][] = [['iso', 'Isométrique'], ['up', 'Dessus'], ['down', 'Dessous'], ['north', 'Nord'], ['south', 'Sud'], ['east', 'Est'], ['west', 'Ouest'], ['reset', 'Réinitialiser']];
   const save = { saved: 'Enregistré', dirty: 'Modifié', saving: 'Enregistrement…', error: 'Non enregistré' }[s.saving];
   return <footer className="bottom"><div className="glass pill">
+    <ResNav />
     <button type="button" className="chip num" title="Changer la résolution" onClick={() => openDialog('resize')} data-testid="resolution">{f ? `${f.fw} × ${f.fh}` : size ? `${size.w} × ${size.h}` : '—'}{f && f.fw !== f.fh ? '' : f && !RESOLUTIONS.includes(f.fw) ? ' perso.' : ''}</button>
     <span className="what" title={p ?? ''}>{engine.res?.name}{face && ` · ${face.part && engine.model.kind !== 'block' ? face.part : { up: 'Dessus', down: 'Dessous', north: 'Nord', south: 'Sud', east: 'Est', west: 'Ouest' }[face.dir ?? 'up']}`}<small className="file">{p?.split('/').pop()}</small></span>
     {f && f.count > 1 && <><Btn tip={s.playing ? 'Pause' : 'Lire l’animation'} className="sm" on={s.playing} onClick={() => { engine.tick = 0; setApp({ playing: !s.playing }); }}>{s.playing ? <Pause /> : <Play />}</Btn><span className="num mini">{f.index + 1}/{f.count}</span></>}
-    <small data-testid="save-state" className={`save ${s.saving}`} role="status">{save} · {engine.rec!.version || 'sans version'}</small></div>
+    <small data-testid="save-state" className={`save ${s.saving}`} role="status">{save} · {engine.rec?.version || 'sans version'}</small></div>
     <div className="glass pill">
     <button type="button" className={`chip cmp-btn ${s.compare ? 'on' : ''}`} aria-pressed={s.compare} title="Basculer entre la texture d’origine et la vôtre (C)" data-testid="compare" onClick={() => void engine.setCompare(!s.compare)}><SquareSplitHorizontal /> {s.compare ? 'Original' : 'Comparer'}</button>
     {s.view !== '2d' && <><Seg label="Mode 3D" value={s.mode3d} onChange={(mode3d) => setApp({ mode3d })} options={[['orbit', 'Orbiter', 'Orbiter : tourner le modèle'], ['paint', 'Peindre 3D', 'Peindre sur le modèle'], ...(engine.me ? [['model', 'Modeler', 'Choisir et déplacer les éléments'] as ['model', string, string]] : [])]} />
@@ -95,11 +97,12 @@ function useShortcuts() {
       }
       if (mod) {
         if (k === 'z') run(() => (e.shiftKey ? engine.redo() : engine.undo())); else if (k === 'y') run(() => engine.redo());
-        else if (k === 's') run(() => void engine.flush().then(() => toast('Projet enregistré sur cet appareil.', 'ok'))); else if (k === 'e') run(() => openDialog('export'));
+        else if (k === 'k') run(() => openDialog('quick')); else if (k === 's') run(() => void engine.flush().then(() => toast('Projet enregistré sur cet appareil.', 'ok'))); else if (k === 'e') run(() => openDialog('export'));
         else if (k === 'a') run(() => tools.selectAll()); else if (k === 'd') run(() => engine.setSel(null)); else if (k === 'i' && e.shiftKey) run(() => tools.invert());
         else if (k === 'c') run(() => tools.copy(e.shiftKey)); else if (k === 'x') run(() => tools.cut());
         return;
       }
+      if ((k === 'arrowleft' || k === 'arrowright') && !e.altKey && !t.closest('[role=slider],[role=tablist],input,select')) { run(() => engine.step(k === 'arrowright' ? 1 : -1)); return; }
       if (e.altKey) { const v = ({ Digit1: '2d', Digit2: '3d', Digit3: 'split' } as const)[e.code as 'Digit1']; if (v) run(() => setApp({ view: v })); return; }
       const tool = ({ b: 'brush', s: 'smudge', e: 'eraser', m: 'select', i: 'picker', g: 'fill', d: 'gradient', v: 'move', t: 'transform', h: 'hand', z: 'zoom' } as const)[k as 'b'];
       if (tool) run(() => { if (tool !== s.tool) selectTool(tool); if (k === 'm') setApp({ selShape: 'rect' }); });
@@ -135,7 +138,9 @@ function useTicks(playing: boolean) {
     return () => cancelAnimationFrame(raf);
   }, [playing]);
 }
-export function Editor() {
+/** Pendant la fermeture du projet, l'écran existe encore un instant sans données. */
+export function Editor() { useApp((s) => s.rev.library); return engine.rec ? <Workspace /> : null; }
+function Workspace() {
   const s = useApp(), pip = s.pip && s.view !== 'split';
   useShortcuts();
   useTicks(s.playing);
@@ -150,6 +155,6 @@ export function Editor() {
         {s.compare && <div className="badge">Texture d’origine</div>}</div>
       <div className="ctx-wrap"><ContextBar /></div><BottomBar /></section>
     <TopBar /><Rail /><nav className="dock glass" aria-label="Outils"><LeftTools /><PaintTools /></nav>
-    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel showTab={showTab} />}<TouchMenu />{s.hideUi && <button type="button" className="glass showui" aria-label="Afficher l’interface" title="Afficher l’interface (Tab)" onClick={() => setApp({ hideUi: false })}><Minimize /></button>}{s.menu === 'adjust' && <AdjustPanel />}
+    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel showTab={showTab} />}<TouchMenu /><CtxMenu />{s.hideUi && <button type="button" className="glass showui" aria-label="Afficher l’interface" title="Afficher l’interface (Tab)" onClick={() => setApp({ hideUi: false })}><Minimize /></button>}{s.menu === 'adjust' && <AdjustPanel />}
   </div>;
 }
