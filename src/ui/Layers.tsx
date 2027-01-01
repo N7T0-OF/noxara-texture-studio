@@ -77,7 +77,7 @@ export function AsyncTex({ p, size = 22 }: { p: string; size?: number }) {
 }
 
 function LayerStack() {
-  const rev = useApp((s) => s.rev.docs), d = engine.doc, [drop, setDrop] = useState<{ id: string; pos: DropPos } | null>(null), [drag, setDrag] = useState<string | null>(null), box = useRef<HTMLDivElement>(null);
+  const rev = useApp((s) => s.rev.docs), d = engine.doc, [drop, setDrop] = useState<{ id: string; pos: DropPos } | null>(null), [drag, setDrag] = useState<string | null>(null), box = useRef<HTMLDivElement>(null), held = useRef<string | null>(null);
   if (!d) return <p className="note">Chargement…</p>;
   const act = engine.layer;
   const rows = (parent: string | null, depth: number): [Layer, number][] => [...childrenOf(d.layers, parent)].reverse().flatMap((l) => [[l, depth] as [Layer, number], ...(l.type === 'group' && !l.collapsed ? rows(l.id, depth + 1) : [])]);
@@ -88,10 +88,11 @@ function LayerStack() {
     return { id: el.dataset.layer!, pos: (grp && f > 0.25 && f < 0.75 ? 'into' : f < 0.5 ? 'above' : 'below') as DropPos };
   };
   const grip = (id: string) => ({
-    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(id); },
-    onPointerMove: (e: React.PointerEvent) => { if (drag) setDrop(at(e.clientX, e.clientY)); },
-    onPointerUp: () => { if (drag && drop && drop.id !== drag) ed('Réorganisation des calques', (k) => ({ layers: moveLayer(k.layers, drag, drop.id, drop.pos) })); setDrag(null); setDrop(null); },
-    onPointerCancel: () => { setDrag(null); setDrop(null); },
+    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = id; setDrag(id); },
+    onPointerMove: (e: React.PointerEvent) => { if (held.current) setDrop(at(e.clientX, e.clientY)); },
+    // La cible est relue au lâcher : un geste rapide peut finir avant que l'affichage ait suivi.
+    onPointerUp: (e: React.PointerEvent) => { const from = held.current, to = from && at(e.clientX, e.clientY); held.current = null; if (from && to && to.id !== from) ed('Réorganisation des calques', (k) => ({ layers: moveLayer(k.layers, from, to.id, to.pos) })); setDrag(null); setDrop(null); },
+    onPointerCancel: () => { held.current = null; setDrag(null); setDrop(null); },
   });
   const add = (group = false) => ed(group ? 'Nouveau groupe' : 'Nouveau calque', (k) => { const a = addLayer(k, { group }); return { layers: a.layers, activeId: a.id, editMask: false }; });
   const withId = (label: string, fn: (k: TexDoc, id: string) => { layers: Layer[]; id: string } | null) => act && ed(label, (k) => { const r = fn(k, act.id); return r && { layers: r.layers, activeId: r.id }; });

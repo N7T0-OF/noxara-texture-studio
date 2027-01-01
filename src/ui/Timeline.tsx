@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, ImagePlus, Pause, Play, Plus, Trash2 } from 'lucide-react';
 import { frameSize, orderFrames, orderMeta, sequence, tidy } from '../core/animation';
 import { resizeBuf } from '../core/ops';
@@ -40,9 +40,10 @@ async function importFrames(path: string, at: number) {
   engine.setFrame(path, at + 1);
   toast(`${add.length} image${add.length > 1 ? 's' : ''} ajoutée${add.length > 1 ? 's' : ''} sur un nouveau calque.`, 'ok');
 }
+type Drag = { from: number; to: number; x: number; on: boolean };
 function Frames({ path }: { path: string }) {
   useApp((s) => s.rev.docs + s.rev.frame);
-  const playing = useApp((s) => s.playing), [drag, setDrag] = useState<{ from: number; to: number; x: number; on: boolean } | null>(null);
+  const playing = useApp((s) => s.playing), [drag, show] = useState<Drag | null>(null), held = useRef<Drag | null>(null), setDrag = (d: Drag | null) => { held.current = d; show(d); };
   const d = engine.docs.get(path), a = d?.anim;
   if (!d || !a) return null;
   const f = frameSize(d.w, d.h, a), cur = engine.frameInfo(path)?.index ?? 0, ids = Array.from({ length: f.count }, (_, i) => i), time = (i: number) => a.frames.find((k) => k.index === i)?.time ?? a.frametime;
@@ -52,10 +53,10 @@ function Frames({ path }: { path: string }) {
   const own = a.frames.find((k) => k.index === cur)?.time;
   return <>
     <div className="tl" role="group" aria-label="Images de l’animation">{ids.map((i) => <button key={i} type="button" data-frame={i} aria-label={`Image ${i + 1}`} aria-pressed={i === cur} className={`fr ${i === cur ? 'on' : ''} ${drag?.on && drag.from === i ? 'drag' : ''} ${drag?.on && drag.to === i ? 'into' : ''}`} style={{ minWidth: Math.min(150, 46 + (time(i) / a.frametime - 1) * 16) }} title={`${time(i)} ticks. Glissez pour déplacer.`}
-      onClick={() => { if (!drag?.on) engine.setFrame(path, i); }}
+      onClick={() => { if (!held.current?.on) engine.setFrame(path, i); }}
       onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); setDrag({ from: i, to: i, x: e.clientX, on: false }); }}
-      onPointerMove={(e) => { if (!drag) return; const on = drag.on || Math.abs(e.clientX - drag.x) > 8, to = overAt(e.clientX, e.clientY); setDrag({ ...drag, on, to: to ?? drag.to }); }}
-      onPointerUp={() => { const g = drag; if (g?.on) { move(g.from, g.to > g.from ? g.to - 1 : g.to); setTimeout(() => setDrag(null)); } else setDrag(null); }} onPointerCancel={() => setDrag(null)}><FrameThumb path={path} i={i} /><span>{i + 1}</span></button>)}</div>
+      onPointerMove={(e) => { const g = held.current; if (!g) return; setDrag({ ...g, on: g.on || Math.abs(e.clientX - g.x) > 8, to: overAt(e.clientX, e.clientY) ?? g.to }); }}
+      onPointerUp={() => { const g = held.current; if (g?.on) { move(g.from, g.to > g.from ? g.to - 1 : g.to); setTimeout(() => setDrag(null)); } else setDrag(null); }} onPointerCancel={() => setDrag(null)}><FrameThumb path={path} i={i} /><span>{i + 1}</span></button>)}</div>
     <div className="row wrap"><Btn tip={playing ? 'Pause' : 'Lire l’animation'} on={playing} onClick={() => { engine.tick = 0; setApp({ playing: !playing }); }}>{playing ? <Pause /> : <Play />}</Btn>
       <Btn tip="Dupliquer l’image" onClick={() => reorder(path, 'Ajout d’une image', [...ids.slice(0, cur + 1), cur, ...ids.slice(cur + 1)], cur + 1)}><Copy /></Btn><Btn tip="Ajouter une image vide" onClick={() => reorder(path, 'Ajout d’une image', [...ids.slice(0, cur + 1), null, ...ids.slice(cur + 1)], cur + 1)}><Plus /></Btn><Btn tip="Importer des images" onClick={() => importFrames(path, cur).catch((e) => toast(e.message, 'error'))}><ImagePlus /></Btn>
       <Btn tip="Reculer l’image" disabled={cur === 0} onClick={() => move(cur, cur - 1)}><ChevronLeft /></Btn><Btn tip="Avancer l’image" disabled={cur === f.count - 1} onClick={() => move(cur, cur + 1)}><ChevronRight /></Btn><Btn tip="Supprimer l’image" disabled={f.count < 2} onClick={() => reorder(path, 'Suppression d’une image', ids.filter((i) => i !== cur), cur - 1)}><Trash2 /></Btn></div>
