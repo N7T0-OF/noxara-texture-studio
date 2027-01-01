@@ -21,6 +21,7 @@ L'atelier s'installe comme une application. Les projets et réglages existants s
 
 - Une page et ses scripts ne peuvent plus venir de deux versions différentes.
 - Sans connexion, choisir une version de Minecraft non chargée donne une explication claire.
+- Changer de version de Minecraft pouvait parfois revenir à l'ancienne version, si une sauvegarde était en attente.
 
 ## 2.0.0 - 2027-01-01
 
