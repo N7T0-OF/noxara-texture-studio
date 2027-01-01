@@ -25,7 +25,7 @@ jobs:
       matrix:
         include:
           - { name: chromium, os: ubuntu-latest, install: chromium, args: '--project=chromium --project=phone' }
-          - { name: firefox, os: ubuntu-latest, install: firefox, args: '--project=firefox' }
+          - { name: firefox, os: ubuntu-latest, install: firefox, args: '--project=firefox', run: 'xvfb-run -a' }
           - { name: webkit, os: ubuntu-latest, install: webkit, args: '--project=webkit' }
           - { name: ipad, os: ubuntu-latest, install: webkit, args: '--project=ipad --project=ipad-portrait' }
           - { name: edge, os: windows-latest, install: msedge, args: '--project=edge', edge: '1' }
@@ -40,7 +40,7 @@ jobs:
       - run: npx playwright install --with-deps ${{ matrix.install }}
         if: ${{ !matrix.edge }}
       - run: npm run build
-      - run: npx playwright test ${{ matrix.args }}
+      - run: ${{ matrix.run }} npx playwright test ${{ matrix.args }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with: { name: 'playwright-${{ matrix.name }}', path: playwright-report }

@@ -128,9 +128,20 @@ function useShortcuts() {
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('paste', paste); };
   }, []);
 }
+/** Horloge des animations, à 20 ticks par seconde. Elle ne dépend pas de la vue 3D, absente sans WebGL. */
+function useTicks(playing: boolean) {
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0, last = performance.now(), acc = 0;
+    const loop = (now: number) => { raf = requestAnimationFrame(loop); acc += Math.min(100, Math.max(0, now - last)) / 50; last = now; if (acc >= 1) { engine.tick += Math.floor(acc); acc %= 1; } };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+}
 export function Editor() {
   const s = useApp(), pip = s.pip && s.view !== 'split';
   useShortcuts();
+  useTicks(s.playing);
   useEffect(() => { if (innerWidth <= 1000 && innerHeight > innerWidth) setApp({ panelOpen: false }); if (innerWidth <= 760) setApp({ colorOpen: false }); }, []);
   useEffect(() => { if (s.saving !== 'saved') return; const t = setTimeout(() => void saveThumb(), 1500); return () => clearTimeout(t); }, [s.saving, s.rev.model]);
   const cls = (v: '2d' | '3d') => (s.view === 'split' ? 'pane' : s.view === v ? 'pane' : pip ? 'pip glass' : 'hidden');

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodePNG } from '../../src/core/png';
 import { fakePack, tex } from '../fixture';
-import { action, at2d, at3d, B, download, drag, draw2d, hash, newProject, noErrors, openRes, pick, px, saved, setBrush, start, unzip } from './helpers';
+import { action, errors, at2d, at3d, B, download, drag, draw2d, hash, newProject, noErrors, openRes, pick, px, saved, setBrush, start, unzip } from './helpers';
 
 declare const nxts: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DIRT = `${B}dirt.png`, STONE = `${B}stone.png`, RED = [255, 0, 0, 255];
@@ -523,4 +523,20 @@ test('couleurs : les cinq modes règlent la même couleur', async ({ page }) => 
   await pop.getByRole('tab', { name: 'Palettes' }).click();
   await pop.getByRole('button', { name: 'Ajouter' }).click();
   expect(await page.evaluate(() => nxts.app().palette.length)).toBe(1);
+});
+
+test('sans WebGL : la 2D reste utilisable et les animations se jouent', async ({ page }) => {
+  await page.addInitScript(() => { const g = HTMLCanvasElement.prototype.getContext as any; HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, k: string, ...a: unknown[]) { return k.startsWith('webgl') ? null : g.call(this, k, ...a); } as any; }); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await newProject(page);
+  await expect(page.getByText('WebGL n’est pas disponible')).toBeVisible();
+  await openRes(page, 'terre', 'minecraft:dirt');
+  await setBrush(page, { size: 1 });
+  await draw2d(page, [3, 3], [9, 3]);
+  expect(await px(page, DIRT, 6, 3)).toEqual(RED);
+  const t = await page.evaluate(() => { nxts.setApp({ playing: true }); return nxts.engine.tick; });
+  await expect.poll(() => page.evaluate(() => nxts.engine.tick)).toBeGreaterThan(t + 5);
+  // Three.js signale lui-même l'absence de WebGL dans la console : c'est le but de ce test.
+  const l = errors.get(page)!;
+  expect(l.every((e) => /WebGL/.test(e))).toBe(true);
+  l.length = 0;
 });

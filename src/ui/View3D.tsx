@@ -153,15 +153,12 @@ export function View3D({ main }: { main: boolean }) {
     const ro = new ResizeObserver(() => { const r = host.getBoundingClientRect(); if (!r.width || !r.height) return; const k = narrow(); W = r.width; H = r.height; dist *= narrow() / k; home.dist *= narrow() / k; gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); gl.setSize(W, H); place(); });
     ro.observe(host);
 
-    let last = 0, tickAcc = 0;
+    let last = 0, tick = engine.tick;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const dt = Math.min(100, now - last);
       last = now;
-      if (app().playing) {
-        tickAcc += dt / 50;
-        if (tickAcc >= 1) { engine.tick += Math.floor(tickAcc); tickAcc %= 1; for (const [p, e] of texs) if (engine.anim(p)) e.stale = true; }
-      }
+      if (tick !== engine.tick) { tick = engine.tick; for (const [p, e] of texs) if (engine.anim(p)) e.stale = true; }
       if (goal) {
         const k = 1 - Math.pow(0.001, dt / 260);
         yaw += (goal.yaw - yaw) * k; pitch += (goal.pitch - pitch) * k;
