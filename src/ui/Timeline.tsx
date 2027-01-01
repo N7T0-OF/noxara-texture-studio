@@ -60,7 +60,7 @@ function Frames({ path }: { path: string }) {
     <div className="row wrap"><Btn tip={playing ? 'Pause' : 'Lire l’animation'} on={playing} onClick={() => { engine.tick = 0; setApp({ playing: !playing }); }}>{playing ? <Pause /> : <Play />}</Btn>
       <Btn tip="Dupliquer l’image" onClick={() => reorder(path, 'Ajout d’une image', [...ids.slice(0, cur + 1), cur, ...ids.slice(cur + 1)], cur + 1)}><Copy /></Btn><Btn tip="Ajouter une image vide" onClick={() => reorder(path, 'Ajout d’une image', [...ids.slice(0, cur + 1), null, ...ids.slice(cur + 1)], cur + 1)}><Plus /></Btn><Btn tip="Importer des images" onClick={() => importFrames(path, cur).catch((e) => toast(e.message, 'error'))}><ImagePlus /></Btn>
       <Btn tip="Reculer l’image" disabled={cur === 0} onClick={() => move(cur, cur - 1)}><ChevronLeft /></Btn><Btn tip="Avancer l’image" disabled={cur === f.count - 1} onClick={() => move(cur, cur + 1)}><ChevronRight /></Btn><Btn tip="Supprimer l’image" disabled={f.count < 2} onClick={() => reorder(path, 'Suppression d’une image', ids.filter((i) => i !== cur), cur - 1)}><Trash2 /></Btn></div>
-    <label className="field"><span>Durée de l’image {cur + 1}<small>{own == null ? 'Durée commune' : 'Durée propre'}</small></span><input type="number" min={1} max={1000} value={time(cur)} onChange={(e) => setTime(Math.max(1, +e.target.value || 1))} /></label>
+    <label className="field"><span>Durée de l’image {cur + 1} · <small>{own == null ? 'Durée commune' : 'Durée propre'}</small></span><input type="number" min={1} max={1000} value={time(cur)} onChange={(e) => setTime(Math.max(1, +e.target.value || 1))} /></label>
     {own != null && <button type="button" className="link" onClick={() => setTime(undefined)}>Reprendre la durée commune</button>}
   </>;
 }

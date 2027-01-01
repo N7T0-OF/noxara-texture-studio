@@ -18,11 +18,17 @@ Un studio de peinture pour les resource packs de **Minecraft Java Edition**, dir
 - **Couleurs** : disque, carré, harmonies, valeurs et palettes, dont les couleurs de la texture ouverte.
 - **Interface flottante** : panneaux vitrés à déplacer par leur en-tête, tailles et opacité sous le pouce.
 - **Résolutions** de 16 à 1024, 28 × 28, ou personnalisées. Chaque calque est redimensionné séparément.
-- **Animations** : images, durée, interpolation, lecture en direct, fichier `.mcmeta`.
-- **Import** d'un pack `.zip`, d'un dossier ou d'images. En cas de doublon, rien n'est écrasé sans votre choix : remplacer, ignorer, dupliquer, comparer ou ajouter en calque.
-- **Export** d'un `.zip` vérifié (chemins, dimensions, modèles, métadonnées), avec vos seules modifications ou le pack importé complet.
+- **Animations** : frise à réordonner, durée par image, import d'images, interpolation, lecture en direct, fichier `.mcmeta`.
+- **Modèles JSON et UV** : créer, déplacer, tourner et texturer les éléments d'un modèle.
+- **Couleurs exactes** sur l'herbe et les feuilles, que le jeu recolore selon le biome.
+- **Scène de test** : mur, sol, construction, blocs reliés, quatre lumières.
+- **Atelier** : réduction de palette, remplacement de couleur, contour, raccord des bords, motifs.
+- **Plusieurs blocs à la fois** : copier un calque ailleurs, l'appliquer à une sélection, coller une face sur une autre.
+- **Versions et sauvegardes** : historique par texture, sauvegardes complètes, analyse avant un changement de version de Minecraft.
+- **Import** d'un pack `.zip`, d'un dossier ou d'images. En cas de doublon, rien n'est écrasé sans votre choix : remplacer, ignorer, dupliquer, comparer, fusionner ou ajouter en calque.
+- **Export** d'un `.zip` vérifié (chemins, dimensions, modèles, métadonnées), avec vos seules modifications, une sélection ou le pack importé complet. Installation directe dans un dossier avec Chrome et Edge.
 - **Sauvegarde automatique** dans le navigateur, et fichier de projet `.nxts` pour transporter vos calques.
-- **Tactile et stylet** : pression, rejet de la paume, pincer pour zoomer, toucher à deux doigts pour annuler.
+- **Tactile et stylet** : pression, rejet de la paume, pincer pour zoomer, toucher à deux doigts pour annuler, mode stylet seul.
 - **Hors ligne** après la première visite, installable sur l'écran d'accueil.
 
 ## Les textures d'origine
@@ -36,6 +42,8 @@ Le dépôt et le site ne contiennent **aucun fichier de Minecraft**. Quand vous 
 1. Ouvrez **Actions** (la clé, en haut à gauche), **Exporter le pack**, puis **Exporter le pack .zip**.
 2. Dans Minecraft : Options, Packs de ressources, **Ouvrir le dossier des packs**.
 3. Déposez-y le `.zip` et activez-le.
+
+Le [guide d'utilisation](docs/guide.md) détaille le reste.
 
 ## Compatibilité
 
@@ -51,7 +59,8 @@ Le format du pack est lu dans chaque version de Minecraft, récente comme ancien
 
 ## Limites connues
 
-- L'éditeur de modèles JSON n'existe pas encore. Les modèles importés sont affichés et réexportés, pas modifiés.
+- Sous Windows, Chrome et Edge interdisent l'écriture dans `%APPDATA%\.minecraft`. L'installation directe marche seulement pour un dossier de jeu placé ailleurs ; sinon, prenez le `.zip`.
+- La scène de test relie les blocs entre eux, mais ne calcule pas l'éclairage du jeu : les lumières sont une approximation.
 - Les entités sans modèle intégré (dragon, chevaux, etc.) s'éditent à plat. Le jeu dessine leurs formes en code, il n'y a pas de fichier à lire.
 - Les noms français sont composés par l'application et peuvent différer des noms officiels. La recherche accepte aussi l'anglais et les identifiants.
 - L'interface est en français seulement.
@@ -71,6 +80,8 @@ npm run test:e2e     # tests dans les navigateurs, sur dist/
 npm run check:vanilla -- 1.21.1   # contrôle le moteur sur un vrai client, téléchargé chez Mojang
 ```
 
+- [Guide d'utilisation](docs/guide.md)
+- [Audit de la version 2](docs/audit-2.0.md)
 - [Architecture](docs/architecture.md)
 - [Format de projet `.nxts`](docs/format-nxts.md)
 - [Contribuer](CONTRIBUTING.md)

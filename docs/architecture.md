@@ -5,7 +5,7 @@ Une application statique : TypeScript, React, Three.js et Vite. Aucun serveur, t
 | Dossier | Rôle |
 | --- | --- |
 | `src/core` | Moteur sans DOM : PNG, calques, pinceaux, modèles Minecraft, ZIP, bibliothèque, validation |
-| `src/state` | `engine` (textures vivantes), `tools` (outils), `db` (IndexedDB), `io` (import, export), `store` (réglages) |
+| `src/state` | `engine` (textures vivantes), `tools` (outils), `modeler` (modèles JSON), `batch` (plusieurs blocs), `install` (écriture dans un dossier), `db` (IndexedDB), `io` (import, export), `store` (réglages) |
 | `src/ui` | Composants React et les deux vues |
 | `src/worker` | Téléchargement et lecture d'un client Minecraft hors du fil principal |
 | `tests` | `unit` (Vitest, Node) et `e2e` (Playwright, vrais navigateurs) |
@@ -28,6 +28,18 @@ L'estompe suit le même chemin, mais chaque empreinte dépose la couleur portée
 
 Un trait sur plusieurs textures est une seule étape d'historique.
 
+## Teinte des biomes
+
+Un quad dont la face porte `tintindex` est multiplié par la couleur du biome. Le pinceau divise donc la couleur choisie par cette teinte (`engine.tintOf`). Si le résultat dépasse 255, la couleur est impossible : `modeler.bakeTint` retire `tintindex` du modèle et fixe la teinte dans les calques.
+
+## Scène et variantes
+
+`engine.around` contient les voisins de la scène, calculés avec les mêmes états de bloc que le modèle. Ils servent seulement à l'affichage : le rayon du pinceau ne les voit pas. Quand un état propose plusieurs modèles au hasard, la clé `#` de l'état choisit celui qu'on affiche.
+
+## Changement de version
+
+`core/migrate.ts` compare le projet aux deux versions sans rien écrire. Une texture disparue est cherchée par ses pixels, puis par les renommages connus, puis par son nom. Seuls les défauts absents de l'ancienne version sont signalés. `engine.carry` copie ensuite les fichiers choisis.
+
 ## Minecraft
 
 - Les versions viennent du manifeste `piston-meta.mojang.com`, le client de `piston-data.mojang.com`. Les deux autorisent les requêtes d'autres sites. L'empreinte SHA-1 est vérifiée.
@@ -37,6 +49,8 @@ Un trait sur plusieurs textures est une seule étape d'historique.
 
 ## Sauvegarde
 
-IndexedDB, base `noxara-texture-studio`. Chaque calque est un enregistrement recadré sur son contenu ; seuls les calques modifiés sont réécrits, 450 ms après le dernier geste et à la fermeture de la page.
+IndexedDB, base `noxara-texture-studio`. La version 2 de la base ajoute `versions` (états gardés par texture) et `backups` (archives `.nxts` complètes) ; une base 1.0 s'ouvre sans conversion.
 
-Les dossiers sont lus par un sélecteur de dossier ou un glisser-déposer, qui marchent dans tous les navigateurs. L'API File System Access n'est pas utilisée : elle manque dans Firefox et Safari.
+Chaque calque est un enregistrement recadré sur son contenu ; seuls les calques modifiés sont réécrits, 450 ms après le dernier geste et à la fermeture de la page.
+
+Les dossiers sont lus par un sélecteur de dossier ou un glisser-déposer, qui marchent dans tous les navigateurs. L'API File System Access sert uniquement à l'installation directe, dans un dossier choisi par l'utilisateur. Elle manque dans Firefox et Safari, où le bouton n'apparaît pas.
