@@ -1,14 +1,17 @@
 import { expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { unzipSync } from 'fflate';
-import { fakeJar } from '../fixture';
+import { unzipSync, zipSync } from 'fflate';
+import { fakeFiles, fakeJar } from '../fixture';
 
 /* L'objet `nxts` exposé par src/main.tsx. Il sert à lire les pixels ; les actions passent par l'interface. */
 declare const nxts: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Pt = { x: number; y: number };
 
 const jar = Buffer.from(fakeJar());
+/** Une version suivante inventée : une texture déplacée, une autre retirée, un modèle parent supprimé. */
+const next = () => { const f = fakeFiles({ id: '1.21.9', name: '1.21.9', pack_version: { resource: 69, data: 88 } }), M = 'assets/minecraft/models/block/'; f[`${B0}short_dirt.png`] = f[`${B0}dirt.png`]; delete f[`${B0}dirt.png`]; delete f[`${B0}magma.png`]; for (const k of Object.keys(f)) if (k.endsWith('.json')) f[k] = Buffer.from(Buffer.from(f[k]).toString().replace(/"all":"(minecraft:)?block\/dirt"/, '"all":"minecraft:block/short_dirt"').replace('"bottom":"block/dirt"', '"bottom":"block/short_dirt"')); delete f[`${M}oak_fence_side.json`]; return Buffer.from(zipSync(f)); };
+const B0 = 'assets/minecraft/textures/block/';
 export const B = 'assets/minecraft/textures/block/';
 export const errors = new WeakMap<Page, string[]>();
 
@@ -17,8 +20,10 @@ export async function mockMojang(page: Page) {
   const sha1 = createHash('sha1').update(jar).digest('hex'), cors = { 'access-control-allow-origin': '*' };
   await page.context().route(/^https?:\/\/(?!localhost)/, (r) => {
     const u = r.request().url();
-    if (u.includes('version_manifest')) return r.fulfill({ headers: cors, json: { latest: { release: '1.21.1' }, versions: ['1.21.1', '1.20.1'].map((id) => ({ id, type: 'release', url: `https://piston-meta.mojang.com/v1/packages/x/${id}.json`, releaseTime: '2024-08-08T12:00:00+00:00', sha1: 'x' })) } });
+    if (u.includes('version_manifest')) return r.fulfill({ headers: cors, json: { latest: { release: '1.21.1' }, versions: ['1.21.1', '1.21.9'].map((id) => ({ id, type: 'release', url: `https://piston-meta.mojang.com/v1/packages/x/${id}.json`, releaseTime: '2024-08-08T12:00:00+00:00', sha1: 'x' })) } });
     if (u.endsWith('/1.21.1.json')) return r.fulfill({ headers: cors, json: { downloads: { client: { url: 'https://piston-data.mojang.com/v1/objects/x/client.jar', size: jar.length, sha1 } } } });
+    if (u.endsWith('/1.21.9.json')) { const j = next(); return r.fulfill({ headers: cors, json: { downloads: { client: { url: 'https://piston-data.mojang.com/v1/objects/x/next.jar', size: j.length, sha1: createHash('sha1').update(j).digest('hex') } } } }); }
+    if (u.endsWith('next.jar')) return r.fulfill({ headers: { ...cors, 'content-type': 'application/java-archive' }, body: next() });
     if (u.endsWith('client.jar')) return r.fulfill({ headers: { ...cors, 'content-type': 'application/java-archive' }, body: jar });
     return r.abort();
   });

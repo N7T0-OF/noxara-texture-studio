@@ -696,6 +696,25 @@ class Engine {
     this.touchRec();
     bump('docs', 'library');
   }
+  /** Copie des fichiers et leurs calques à un nouvel emplacement ; les anciens restent en place. */
+  async carry(moves: { from: string; to: string }[]) {
+    const rec = this.rec!, recs: FileRec[] = [];
+    for (const m of moves) {
+      for (const x of ['', '.mcmeta']) { const f = await db.file(rec.id, m.from + x); if (f) recs.push({ ...f, path: m.to + x }); }
+      const d = rec.tags[m.from]?.modified ? this.docs.get(m.from) ?? (await db.doc(rec.id, m.from)) : null;
+      if (!d) continue;
+      const ids = new Map(d.layers.map((l) => [l.id, uid()]));
+      this.docs.set(m.to, { ...d, path: m.to, activeId: ids.get(d.activeId)!, layers: d.layers.map((l) => ({ ...l, id: ids.get(l.id)!, parent: l.parent && ids.get(l.parent)!, buf: l.buf && cloneBuf(l.buf), mask: l.mask && cloneBuf(l.mask) })) });
+      this.recomposite(m.to);
+      rec.tags = { ...rec.tags, [m.to]: { ...rec.tags[m.from] } };
+      this.dirty.add(m.to);
+    }
+    if (recs.length) { await db.putFiles(recs); recs.forEach((f) => this.indexFile(f)); }
+    this.jsonCache.clear();
+    this.schedule();
+    await this.flush();
+    await this.reloadAfterImport();
+  }
   async reloadAfterImport() {
     this.history.clear();
     this.rebuildLibrary();

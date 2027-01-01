@@ -12,6 +12,8 @@ import { LayersPanel } from './Layers';
 import { ModelPanel } from './Model';
 import { LibraryPanel, ResNav } from './Library';
 import { TimelinePanel } from './Timeline';
+import { combo } from './workspace';
+import { COMMANDS } from './commands';
 import { HistoryPanel, PropsPanel } from './Panels';
 import { AdjustPanel, BrushPanel, ColorPanel, ContextBar, Rail, selectTool, ToolBtn } from './Tools';
 import { view2d, View2D } from './View2D';
@@ -89,6 +91,9 @@ function useShortcuts() {
       if (s.dialog || t.closest('input:not([type=range]):not([type=checkbox]),textarea,select')) return;
       const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
       const run = (f: () => void) => { e.preventDefault(); f(); };
+      // Les raccourcis choisis par l'utilisateur passent avant ceux d'origine.
+      const mine = s.keys[combo(e) ?? ''], cmd = mine && COMMANDS.find((c) => c[0] === mine);
+      if (cmd) { run(() => void cmd[1]()); return; }
       if (engine.me && s.mode3d === 'model' && !e.altKey) {
         const step = e.shiftKey ? 4 * s.snap : s.snap, n = ({ arrowleft: [0, -1], arrowright: [0, 1], arrowup: [2, -1], arrowdown: [2, 1], pageup: [1, 1], pagedown: [1, -1] } as Record<string, [0 | 1 | 2, number]>)[k];
         if (n && !t.closest('[role=slider],input,.vlist')) { run(() => modeler.nudge(n[0], n[1] * step)); return; }

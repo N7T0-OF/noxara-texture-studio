@@ -6,11 +6,12 @@ import { decodePNG, isPng } from '../core/png';
 import { hexToRgb, rgbToHex, type Buf } from '../core/pixels';
 import { modeler } from '../state/modeler';
 import type { McVersion, VanillaIndex } from '../core/vanilla';
+import { mergeable, type Report } from '../core/migrate';
 import { db, type BackupRec, type VersionRec } from '../state/db';
 import { composite } from '../core/layers';
 import { allow, canInstall, clash, forgetFolder, install, packName, pickFolder, savedFolder } from '../state/install';
 import { engine } from '../state/engine';
-import { archiveVersion, backup, createProject, downloadBackup, restoreBackup, withBusy, decodeImage, exportPack, exportProject, installArchive, installFolder, installVersion, listVersions, pickFiles, planExport, renderIcon, runImport, setProjectVersion, type Decision, type ExportMode, type ImportPlan } from '../state/io';
+import { archiveVersion, backup, createProject, downloadBackup, restoreBackup, withBusy, decodeImage, exportPack, exportProject, installArchive, installFolder, installVersion, listVersions, pickFiles, planExport, renderIcon, runImport, setProjectVersion, versionReport, type Decision, type ExportMode, type ImportPlan } from '../state/io';
 import { bump, closeDialog, openDialog, setApp, toast, useApp } from '../state/store';
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
@@ -19,6 +20,7 @@ import { CompareDialog, FxDialog } from './Atelier';
 import { GesturesDialog } from './Actions';
 import { ApplyDialog, QuickDialog } from './Library';
 import { COMMANDS } from './commands';
+import { combo } from './workspace';
 import { ModelJsonDialog, NewTexDialog, TexPickDialog } from './Model';
 
 const fail = (e: unknown) => toast((e as Error).message || String(e), 'error');
@@ -55,23 +57,35 @@ function NewProject() {
   </Dialog>;
 }
 function VanillaDialog() {
-  const [v, setV] = useState(engine.rec?.version ?? '');
-  return <Dialog title="Version de Minecraft" footer={<button type="button" className="btn pri" disabled={!v} onClick={async () => { try { const i = await installVersion(v); closeDialog(); await setProjectVersion(i); toast(`Projet passé en ${i.label}.`, 'ok'); } catch (e) { fail(e); } }}>Utiliser cette version</button>}>
-    <p>Vos calques sont conservés. Seules les textures d’origine et le format du pack exporté changent.</p><VersionPicker value={v} onChange={setV} /></Dialog>;
+  const [v, setV] = useState(engine.rec?.version ?? ''), [r, setR] = useState<{ to: VanillaIndex; rep: Report } | null>(null), [off, setOff] = useState<Set<string>>(new Set());
+  const short = (p: string) => p.replace('assets/minecraft/', '');
+  const look = async () => { try { const to = await installVersion(v); if (!engine.vanilla && !engine.files.size && !Object.keys(engine.rec!.tags).length) { closeDialog(); await setProjectVersion(to); return; } setOff(new Set()); setR({ to, rep: await versionReport(to) }); } catch (e) { fail(e); } };
+  const go = async () => { const moves = r!.rep.moves.filter((m) => !off.has(m.from)); closeDialog(); try { await setProjectVersion(r!.to, moves); toast(`Projet passé en ${r!.to.label}.${moves.length ? ` ${moves.length} fichier(s) copié(s) au nouvel emplacement.` : ''}`, 'ok'); } catch (e) { fail(e); } };
+  if (r) {
+    const { rep } = r, bad = rep.issues.filter((i) => i.level !== 'info').length;
+    return <Dialog title={`${engine.vanilla?.label ?? 'Projet'} → ${r.to.label}`} wide footer={<><button type="button" className="btn" onClick={() => setR(null)}>Autre version</button><button type="button" className="btn pri" onClick={() => void go()}>Passer en {r.to.label}</button></>}>
+      <p>Rien n’est encore modifié. Une sauvegarde du projet sera faite avant le changement, et aucun fichier ne sera supprimé.</p>
+      <dl className="stats"><dt>Format du pack</dt><dd>{rep.format[0] ?? '?'} → {rep.format[1]}</dd><dt>Vos fichiers compatibles</dt><dd>{rep.ok}</dd>{rep.custom > 0 && <><dt>Propres à votre pack</dt><dd>{rep.custom}</dd></>}{rep.format[0] != null && <><dt>Textures du jeu</dt><dd>{rep.added} ajoutée(s), {rep.removed} retirée(s)</dd></>}</dl>
+      {rep.moves.length > 0 && <section><h3>Migration proposée <span>{rep.moves.length - off.size} sur {rep.moves.length}</span></h3><p className="note">Ces fichiers ont changé d’emplacement. Cochés, ils seront copiés avec leurs calques.</p><ul className="issues">{rep.moves.slice(0, 200).map((m) => <li key={m.from} className="issue info"><label className="row"><input type="checkbox" checked={!off.has(m.from)} onChange={() => { const s = new Set(off); if (!s.delete(m.from)) s.add(m.from); setOff(s); }} /><span><code>{short(m.from)}</code> → <code>{short(m.to)}</code> <small>{m.why}</small></span></label></li>)}</ul></section>}
+      <section><h3>À vérifier {bad > 0 && <span>{bad}</span>}</h3>{rep.issues.length ? <ul className="issues">{rep.issues.slice(0, 120).map((i, k) => <li key={k} className={`issue ${i.level}`}><code>{short(i.path)}</code> {i.text}</li>)}{rep.issues.length > 120 && <li>et {rep.issues.length - 120} autres…</li>}</ul> : <p className="issue ok">Aucune ressource manquante ni modèle incompatible détecté.</p>}</section>
+    </Dialog>;
+  }
+  return <Dialog title="Version de Minecraft" footer={<button type="button" className="btn pri" disabled={!v} onClick={() => void look()}>{engine.vanilla ? 'Analyser le changement' : 'Utiliser cette version'}</button>}>
+    <p>Vos calques sont conservés. L’analyse vous montre ce qui change avant toute modification.</p><VersionPicker value={v} onChange={setV} /></Dialog>;
 }
 function ImportDialog({ plan: first }: { plan: ImportPlan }) {
   const [plan, setPlan] = useState(first), [cmp, setCmp] = useState<{ path: string; a: Buf | null; b: Buf | null } | null>(null), [n, setN] = useState(60);
   const conf = plan.items.filter((i) => i.conflict), fresh = plan.items.length - conf.length;
-  const set = (d: Decision, path?: string) => setPlan({ ...plan, items: plan.items.map((i) => (i.conflict && (!path || i.path === path) ? { ...i, decision: d === 'layer' && !i.path.endsWith('.png') ? 'replace' : d } : i)) });
+  const set = (d: Decision, path?: string) => setPlan({ ...plan, items: plan.items.map((i) => (i.conflict && (!path || i.path === path) ? { ...i, decision: (d === 'layer' && !i.path.endsWith('.png')) || (d === 'merge' && !mergeable(i.path)) ? i.decision : d } : i)) });
   const tree = plan.items.reduce<Record<string, number>>((m, i) => { const k = i.path.replace(/^assets\/([^/]+)\/([^/]+)(\/[^/]+)?\/.*$/, '$1 / $2$3').replace(/^([^/]+)$/, 'racine'); m[k] = (m[k] ?? 0) + 1; return m; }, {});
   const count = plan.items.filter((i) => i.decision !== 'skip').length;
   return <Dialog title={`Importer ${plan.title}`} wide footer={<><button type="button" className="btn" onClick={closeDialog}>Annuler</button><button type="button" className="btn pri" disabled={!count} onClick={async () => { closeDialog(); try { toast(`${await runImport(plan)} fichier(s) importé(s).`, 'ok'); } catch (e) { fail(e); } }}>Importer {count} fichier{count > 1 ? 's' : ''}</button></>}>
     {plan.meta && <p>« {plan.meta.description || 'Sans description'} » · format {plan.meta.min === plan.meta.max ? plan.meta.min : `${plan.meta.min} à ${plan.meta.max}`}{engine.rec && (plan.meta.min > engine.rec.format.major || plan.meta.max < engine.rec.format.major) && <span className="issue warn"> Ce pack ne vise pas {engine.rec.version} (format {engine.rec.format.major}).</span>}</p>}
     {plan.loose && <p className="note">Images isolées : chacune est associée à la texture Vanilla du même nom, sinon rangée dans textures/block.</p>}
     <div className="tree-sum">{Object.entries(tree).sort().map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</div>
-    <p>{fresh} nouveau{fresh > 1 ? 'x' : ''} fichier{fresh > 1 ? 's' : ''}{plan.ignored.length > 0 && `, ${plan.ignored.length} ignoré(s)`}.</p>
+    <p>{fresh} nouveau{fresh > 1 ? 'x' : ''} fichier{fresh > 1 ? 's' : ''}{conf.length > 0 && `, ${conf.length} différent${conf.length > 1 ? 's' : ''} du projet`}{plan.same > 0 && `, ${plan.same} identique${plan.same > 1 ? 's' : ''} (rien à faire)`}{plan.ignored.length > 0 && `, ${plan.ignored.length} ignoré(s)`}.</p>
     {conf.length > 0 && <section><h3>{conf.length} fichier{conf.length > 1 ? 's' : ''} déjà présent{conf.length > 1 ? 's' : ''}</h3><div className="row wrap"><span>Pour tous :</span><button type="button" className="chip" onClick={() => set('replace')}>Remplacer</button><button type="button" className="chip" onClick={() => set('skip')}>Ignorer</button><button type="button" className="chip" onClick={() => set('duplicate')}>Dupliquer</button><button type="button" className="chip" onClick={() => set('layer')}>Ajouter en calque</button></div>
-      <ul className="conf">{conf.slice(0, n).map((i) => <li key={i.path}><code>{i.path.replace('assets/minecraft/', '')}</code>{i.edited && <em>retouchée</em>}<select aria-label={`Action pour ${i.path}`} value={i.decision} onChange={(e) => set(e.target.value as Decision, i.path)}><option value="replace">Remplacer{i.edited ? ' (calques perdus)' : ''}</option><option value="skip">Ignorer</option><option value="duplicate">Dupliquer</option>{i.path.endsWith('.png') && <option value="layer">Ajouter en calque</option>}</select>
+      <ul className="conf">{conf.slice(0, n).map((i) => <li key={i.path}><code>{i.path.replace('assets/minecraft/', '')}</code>{i.edited && <em>retouchée</em>}<select aria-label={`Action pour ${i.path}`} value={i.decision} onChange={(e) => set(e.target.value as Decision, i.path)}><option value="replace">Remplacer{i.edited ? ' (calques perdus)' : ''}</option><option value="skip">Ignorer</option><option value="duplicate">Dupliquer</option>{mergeable(i.path) && engine.files.has(i.path) && <option value="merge">Fusionner les entrées</option>}{i.path.endsWith('.png') && <option value="layer">Ajouter en calque</option>}</select>
         {i.path.endsWith('.png') && <button type="button" className="link" onClick={async () => { const d = await i.read(); setCmp({ path: i.path, a: await engine.preview(i.path), b: isPng(d) ? decodePNG(d) : null }); }}>Comparer</button>}</li>)}</ul>{conf.length > n && <button type="button" className="link" onClick={() => setN(n + 200)}>Afficher plus</button>}
       {cmp && <figure className="cmp"><div><BufThumb b={cmp.a} size={160} /><figcaption>Dans le projet · {cmp.a?.w}×{cmp.a?.h}</figcaption></div><div><BufThumb b={cmp.b} size={160} /><figcaption>À importer · {cmp.b?.w}×{cmp.b?.h}</figcaption></div></figure>}</section>}
   </Dialog>;
@@ -157,10 +171,26 @@ function SettingsDialog() {
     <p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets ne quittent jamais cet appareil. Logiciel non officiel, sans lien avec Mojang ni Microsoft.</p>
   </Dialog>;
 }
-const KEYS: [string, string][] = [['B / S / E', 'Pinceau / estompe / gomme'], ['M, L, W', 'Sélection : rectangle, lasso, baguette'], ['I ou Alt', 'Pipette'], ['G / D', 'Pot de peinture / dégradé'], ['V / T', 'Déplacer / transformer'], ['H ou Espace', 'Déplacer la vue'], ['[ et ]', 'Taille du pinceau'], ['0 à 9', 'Opacité'], ['X', 'Échanger les couleurs'], ['1, 2, 3 avec Alt', 'Vue 2D, 3D, côte à côte'], ['C', 'Comparer avec l’original (maintenir)'], ['Ctrl Z / Ctrl Maj Z', 'Annuler / rétablir'], ['Ctrl C, X, V, A, D', 'Copier, couper, coller, tout sélectionner, désélectionner'], ['Ctrl Maj I', 'Inverser la sélection'], ['Suppr', 'Effacer la sélection'], ['Entrée / Échap', 'Appliquer / annuler la transformation'], ['Maj clic', 'Ligne droite depuis le dernier point'], ['Tab', 'Masquer l’interface'], ['Ctrl E / Ctrl S', 'Exporter / sauvegarder'], ['F', 'Recentrer la vue']];
-const Help = () => <Dialog title="Raccourcis et gestes"><dl className="keys">{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h3>Au doigt</h3><dl className="keys"><div><dt>Deux doigts</dt><dd>Zoomer, déplacer et pivoter le canevas ; tourner le modèle en 3D</dd></div><div><dt>Toucher à deux doigts</dt><dd>Annuler ; maintenir pour annuler en série</dd></div><div><dt>Toucher à trois doigts</dt><dd>Rétablir</dd></div><div><dt>Doigt maintenu</dt><dd>Pipette</dd></div><div><dt>Trois doigts vers le bas</dt><dd>Copier, couper, coller</dd></div><div><dt>Trois doigts frottés</dt><dd>Effacer le calque</dd></div><div><dt>Toucher à quatre doigts</dt><dd>Plein écran</dd></div><div><dt>Pincement rapide</dt><dd>Ajuster à l’écran</dd></div><div><dt>En 3D, hors du bloc</dt><dd>Un doigt tourne la caméra</dd></div></dl></Dialog>;
+const KEYS: [string, string][] = [['B / S / E', 'Pinceau / estompe / gomme'], ['M, L, W', 'Sélection : rectangle, lasso, baguette'], ['I ou Alt', 'Pipette'], ['G / D', 'Pot de peinture / dégradé'], ['V / T', 'Déplacer / transformer'], ['H ou Espace', 'Déplacer la vue'], ['[ et ]', 'Taille du pinceau'], ['0 à 9', 'Opacité'], ['X', 'Échanger les couleurs'], ['1, 2, 3 avec Alt', 'Vue 2D, 3D, côte à côte'], ['C', 'Comparer avec l’original (maintenir)'], ['Ctrl Z / Ctrl Maj Z', 'Annuler / rétablir'], ['Ctrl C, X, V, A, D', 'Copier, couper, coller, tout sélectionner, désélectionner'], ['Ctrl Maj I', 'Inverser la sélection'], ['Suppr', 'Effacer la sélection'], ['Entrée / Échap', 'Appliquer / annuler la transformation'], ['Maj clic', 'Ligne droite depuis le dernier point'], ['Tab', 'Masquer l’interface'], ['Ctrl E / Ctrl S', 'Exporter / sauvegarder'], ['F', 'Recentrer la vue'], ['← / →', 'Ressource précédente / suivante'], ['Ctrl K', 'Chercher une ressource ou une commande']];
+const Help = () => <Dialog title="Raccourcis et gestes" footer={<button type="button" className="btn" onClick={() => openDialog('keys')}>Personnaliser les raccourcis</button>}><dl className="keys">{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h3>Au doigt</h3><dl className="keys"><div><dt>Deux doigts</dt><dd>Zoomer, déplacer et pivoter le canevas ; tourner le modèle en 3D</dd></div><div><dt>Toucher à deux doigts</dt><dd>Annuler ; maintenir pour annuler en série</dd></div><div><dt>Toucher à trois doigts</dt><dd>Rétablir</dd></div><div><dt>Doigt maintenu</dt><dd>Pipette</dd></div><div><dt>Trois doigts vers le bas</dt><dd>Copier, couper, coller</dd></div><div><dt>Trois doigts frottés</dt><dd>Effacer le calque</dd></div><div><dt>Toucher à quatre doigts</dt><dd>Plein écran</dd></div><div><dt>Pincement rapide</dt><dd>Ajuster à l’écran</dd></div><div><dt>En 3D, hors du bloc</dt><dd>Un doigt tourne la caméra</dd></div></dl></Dialog>;
 function Confirm({ title, text, ok, run }: { title: string; text: string; ok: string; run: () => void }) { return <Dialog title={title} footer={<><button type="button" className="btn" onClick={closeDialog}>Annuler</button><button type="button" className="btn pri" autoFocus onClick={() => { closeDialog(); run(); }}>{ok}</button></>}><p>{text}</p></Dialog>; }
 
+/** Ajoute une combinaison à n'importe quelle commande. Les raccourcis d'origine restent, sauf si l'on reprend leur touche. */
+function KeysDialog() {
+  const keys = useApp((s) => s.keys), [wait, setWait] = useState<string | null>(null), [q, setQ] = useState(''), of = (n: string) => Object.keys(keys).find((k) => keys[k] === n), del = (n: string) => setApp({ keys: Object.fromEntries(Object.entries(keys).filter(([, v]) => v !== n)) });
+  useEffect(() => {
+    if (!wait) return;
+    const f = (e: KeyboardEvent) => { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === 'Escape') { setWait(null); return; } const c = combo(e); if (!c) return; setApp({ keys: { ...Object.fromEntries(Object.entries(keys).filter(([, v]) => v !== wait)), [c]: wait } }); setWait(null); };
+    addEventListener('keydown', f, true);
+    return () => removeEventListener('keydown', f, true);
+  }, [wait, keys]);
+  const list = COMMANDS.filter((c) => c[0].toLowerCase().includes(q.toLowerCase()));
+  return <Dialog title="Personnaliser les raccourcis" footer={<button type="button" className="btn" disabled={!Object.keys(keys).length} onClick={() => setApp({ keys: {} })}>Tout réinitialiser</button>}>
+    <p className="note">Choisissez une commande puis appuyez sur la combinaison voulue. Elle passe avant le raccourci d’origine de cette touche. Le navigateur garde les siennes, comme Ctrl T et Ctrl W.</p>
+    <input aria-label="Chercher une commande" placeholder="Chercher une commande" value={q} onChange={(e) => setQ(e.target.value)} />
+    <ul className="keyset">{list.map(([n, , d]) => <li key={n}><span className="grow">{n}</span>{d && <kbd className={keys[d] && keys[d] !== n ? 'off' : ''}>{d}</kbd>}<button type="button" className={`chip ${wait === n ? 'on' : ''}`} aria-label={`Raccourci de ${n}`} onClick={() => setWait(wait === n ? null : n)}>{wait === n ? 'Appuyez…' : of(n) ?? 'Ajouter'}</button>{of(n) && <Btn tip="Retirer ce raccourci" className="sm" onClick={() => del(n)}><Trash2 /></Btn>}</li>)}</ul>
+  </Dialog>;
+}
 /** Une couleur impossible sous la teinte du biome : deux issues, montrées avant de choisir. */
 function TintDialog({ color }: { color: string }) {
   const r = engine.res!, hex = engine.tintHex() ?? '#ffffff', t = hexToRgb(hex), got = rgbToHex(...(hexToRgb(color).map((v, i) => Math.round((Math.min(255, (v * 255) / t[i]) * t[i]) / 255)) as [number, number, number]));
@@ -199,6 +229,7 @@ export function Dialogs() {
     case 'gestures': return <GesturesDialog />;
     case 'settings': return <SettingsDialog />;
     case 'help': return <Help />;
+    case 'keys': return <KeysDialog />;
     case 'confirm': return <Confirm {...(data as Parameters<typeof Confirm>[0])} />;
     default: return null;
   }

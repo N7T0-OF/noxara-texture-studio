@@ -55,6 +55,10 @@ interface State {
   picked: string[] | null;
 
   // Préférences conservées d'une session à l'autre.
+  /** Espaces de travail enregistrés. */
+  spaces: { name: string; layout: object }[];
+  /** Raccourcis ajoutés : combinaison → libellé de la commande. */
+  keys: Record<string, string>;
   primary: string;
   secondary: string;
   recent: string[];
@@ -104,7 +108,7 @@ interface State {
   libStay: boolean;
   set: (p: Partial<State>) => void;
 }
-const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen', 'snap', 'theme', 'bg', 'cursor', 'edges', 'lockCam', 'guide', 'gestures', 'libView', 'libSize', 'libStay'] as const;
+const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen', 'snap', 'theme', 'bg', 'cursor', 'edges', 'lockCam', 'guide', 'gestures', 'libView', 'libSize', 'libStay', 'spaces', 'keys'] as const;
 
 export const useApp = create<State>()(persist((set) => ({
   screen: 'home', rev: { docs: 0, library: 0, model: 0, sel: 0, history: 0, frame: 0 }, saving: 'saved', toasts: [], busy: null, dialog: null, dialogData: null,
@@ -112,7 +116,7 @@ export const useApp = create<State>()(persist((set) => ({
   primary: '#fb5591', secondary: '#38bdf8', recent: [], palette: [],
   brushes: DEFAULT_BRUSHES, brushId: 'pixel', eraserId: 'pixel', smudgeId: 'classic', colorTab: 'value', pos: {}, selShape: 'rect', selMode: 'replace', tolerance: 0.05, contiguous: true, sampleAll: true,
   gradKind: 'linear', gradTo: 'secondary', gradDither: false, wrapMove: false, symX: false, symY: false, grid: true, tile: false, fullStrip: false, tint: true, shade: true, outer: 'show', ortho: false, pip: true,
-  fingerDraws: 'auto', penSeen: false, pressureCurve: 1, panelWidth: 300, leftHanded: false, snapshots: false, hideUi: false, touchMenu: null, ctx: null, libCat: 'blocks', libQ: '', picked: null, timeline: false, scene: 'single', light: 'full', libView: 'list', libSize: 72, libStay: false, theme: 'dark', bg: '#3b4454', cursor: true, edges: false, lockCam: false,
+  fingerDraws: 'auto', penSeen: false, pressureCurve: 1, panelWidth: 300, leftHanded: false, snapshots: false, hideUi: false, touchMenu: null, ctx: null, libCat: 'blocks', libQ: '', picked: null, timeline: false, scene: 'single', light: 'full', libView: 'list', libSize: 72, libStay: false, spaces: [], keys: {}, theme: 'dark', bg: '#3b4454', cursor: true, edges: false, lockCam: false,
   guide: { on: false, size: 4, opacity: 0.5, width: 1, color: '#38bdf8' }, gestures: { undo: true, redo: true, pick: true, menu: true, scrub: true, full: true, quick: true },
   set: (p) => set(p),
 }), {

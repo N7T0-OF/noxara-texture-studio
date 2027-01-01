@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Box, ClipboardCopy, ClipboardPaste, Copy, Download, FileImage, FlipHorizontal2, FlipVertical2, FolderInput, Hand, HardDrive, History, ImagePlus, Info, Keyboard, PackageOpen, Save, Scaling, Scissors, Settings, SquareSplitHorizontal, Trash2, Upload } from 'lucide-react';
+import { Box, ClipboardCopy, ClipboardPaste, Copy, Download, FileImage, FlipHorizontal2, FlipVertical2, FolderInput, Hand, HardDrive, History, ImagePlus, Info, Keyboard, PackageOpen, Save, Scaling, Scissors, Settings, SquareSplitHorizontal, Trash2, Upload, X } from 'lucide-react';
 import { encodePNG } from '../core/png';
 import { duplicateLayer } from '../core/layers';
 import { engine } from '../state/engine';
 import { decodeImage, download, exportProject, imageToLayer, pickFiles } from '../state/io';
 import { openDialog, setApp, toast, useApp, type PanelTab } from '../state/store';
+import { SPACES, saveSpace, useSpace, type Layout } from './workspace';
 import { tools } from '../state/tools';
 import { Dialog, Floating, Rename, Seg, Select, Slider, Toggle } from './bits';
 import { fingerPaints } from './gestures';
@@ -23,6 +24,12 @@ function Guide() {
   return <div className="sub"><Select label="Espacement" value={String(g.size)} options={['1', '2', '4', '8', '16', '32'].map((v) => [v, v === '1' ? 'Chaque pixel' : `Tous les ${v} pixels`])} onChange={(v) => set({ size: +v })} />
     <Slider label="Opacité" value={g.opacity} min={0.05} onChange={(opacity) => set({ opacity })} /><Slider label="Épaisseur" value={g.width} min={0.5} max={4} step={0.5} fmt={(v) => `${v} px`} onChange={(width) => set({ width })} />
     <div className="row"><span className="grow">Couleur du guide</span><input type="color" aria-label="Couleur du guide" value={g.color} onChange={(e) => set({ color: e.target.value })} /></div></div>;
+}
+/** Espaces de travail : dispositions toutes prêtes, et celles de l'utilisateur. */
+function Spaces() {
+  const list = useApp((s) => s.spaces), [name, setName] = useState('');
+  return <div className="spaces"><span>Espace de travail</span><div className="row wrap">{SPACES.map(([n, l]) => <button key={n} type="button" className="chip" onClick={() => useSpace(l)}>{n}</button>)}{list.map((e) => <span key={e.name} className="chip mine"><button type="button" onClick={() => useSpace(e.layout as Layout)}>{e.name}</button><button type="button" aria-label={`Supprimer l’espace ${e.name}`} onClick={() => setApp({ spaces: list.filter((k) => k !== e) })}><X /></button></span>)}</div>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); saveSpace(name); setName(''); }}><input className="grow" aria-label="Nom du nouvel espace" placeholder="Nommer la disposition actuelle" maxLength={30} value={name} onChange={(e) => setName(e.target.value)} /><button type="submit" className="btn" disabled={!name.trim()}>Enregistrer</button></form></div>;
 }
 export function ActionsPanel({ showTab }: { showTab: (t: PanelTab) => void }) {
   const s = useApp(), [tab, setTab] = useState<Tab>('canvas'), [ren, setRen] = useState(false), close = () => setApp({ menu: null }), go = (f: () => unknown) => () => { close(); void f(); };
@@ -49,14 +56,14 @@ export function ActionsPanel({ showTab }: { showTab: (t: PanelTab) => void }) {
       {act(PackageOpen, 'Projet modifiable (.nxts)', () => engine.flush().then(() => exportProject(engine.rec!.id)).catch(fail))}
       {act(FileImage, 'Image PNG de cette texture', () => { const b = engine.tex && engine.display(engine.tex); if (b) download(new Blob([encodePNG(b) as BlobPart], { type: 'image/png' }), engine.tex!.split('/').pop()!); })}
       {act(Save, 'Enregistrer maintenant', () => engine.flush().then(() => toast('Projet enregistré sur cet appareil.', 'ok')))}</>}
-    {tab === 'prefs' && <>
+    {tab === 'prefs' && <><Spaces />
       <Toggle label="Interface claire" on={s.theme === 'light'} onChange={(v) => setApp({ theme: v ? 'light' : 'dark' })} />
       <Toggle label="Interface main droite" hint="Place les curseurs de taille et d’opacité à droite." on={s.leftHanded} onChange={(leftHanded) => setApp({ leftHanded })} />
       <Toggle label="Contour du pinceau" on={s.cursor} onChange={(cursor) => setApp({ cursor })} />
       <Toggle label="Peindre avec le doigt" hint={fingerPaints(s) ? 'Désactivez pour dessiner au stylet seulement : le doigt déplace alors la vue.' : 'Le doigt déplace la vue, seul le stylet dessine.'} on={fingerPaints(s)} onChange={(v) => setApp({ fingerDraws: v ? 'always' : 'never' })} />
       <Slider label="Pression du stylet" value={s.pressureCurve} min={0.3} max={2.5} step={0.1} fmt={(v) => (v < 0.9 ? 'Douce' : v > 1.1 ? 'Ferme' : 'Linéaire')} onChange={(pressureCurve) => setApp({ pressureCurve })} />
       <Toggle label="Vignette de l’autre vue" on={s.pip} onChange={(pip) => setApp({ pip })} />
-      {act(Hand, 'Commandes gestuelles', () => openDialog('gestures'))}{act(Settings, 'Paramètres et stockage', () => openDialog('settings'))}</>}
+      {act(Keyboard, 'Personnaliser les raccourcis', () => openDialog('keys'))}{act(Hand, 'Commandes gestuelles', () => openDialog('gestures'))}{act(Settings, 'Paramètres et stockage', () => openDialog('settings'))}</>}
     {tab === 'help' && <>{act(Keyboard, 'Raccourcis et gestes', () => openDialog('help'))}{act(HardDrive, 'Stockage et versions', () => openDialog('settings'))}<p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets restent sur cet appareil.</p></>}
   </Floating>;
 }

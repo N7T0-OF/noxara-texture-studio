@@ -2,10 +2,11 @@ import { writeAnim } from '../core/animation';
 import { checkSize, resizeBuf } from '../core/ops';
 import { encodePNG, decodePNG, isPng, pngSize } from '../core/png';
 import { buildMcmeta, checkJson, checkModel, checkPath, packRoot, readMcmeta, slug, type Issue } from '../core/pack';
-import { fullRect, newBuf, uid, type Buf } from '../core/pixels';
+import { fullRect, hashBuf, newBuf, uid, type Buf } from '../core/pixels';
 import { addLayer, compositeRect, type Layer, type TexDoc } from '../core/layers';
 import { assetPath, resolveModel, type ModelJson } from '../core/model';
 import { modelIssues, parseModel } from '../core/modeledit';
+import { analyse, fingerprint, mergeable, mergeJson, type Move, type Report } from '../core/migrate';
 import { MANIFEST, usableVersions, type McVersion, type PackFormat, type VanillaIndex } from '../core/vanilla';
 import { safePath, text, utf8, ZipReader, ZipWriter } from '../core/zip';
 import type { Job } from '../worker/vanilla.worker';
@@ -85,12 +86,32 @@ export async function duplicateProject(id: string) {
   const p = await db.project(id);
   if (p) await db.duplicateProject(id, { ...p, id: uid(), name: `${p.name} (copie)`, createdAt: Date.now(), updatedAt: Date.now() });
 }
-export async function setProjectVersion(v: VanillaIndex) {
+/** Ce que le changement de version ferait au projet. Lecture seule. */
+export async function versionReport(v: VanillaIndex): Promise<Report> {
+  return withBusy(`Comparaison avec ${v.label}…`, async () => {
+    const rec = engine.rec!, from = engine.vanilla, paths = new Set([...engine.files.keys(), ...Object.entries(rec.tags).filter(([, t]) => t.modified).map(([p]) => p)]);
+    await engine.flush();
+    const gone = [...paths].filter((p) => from?.textures[p] && !v.textures[p]), twins = new Map<string, string>();
+    if (from && gone.length) {
+      // Une texture déplacée garde ses pixels : on la cherche parmi les nouvelles de même taille.
+      const load = async (id: string) => { const r = await db.vanilla(id); return r ? (r.bin instanceof Blob ? r.bin : new Blob([r.bin])) : null; }, a = await load(from.id), b = await load(v.id);
+      const key = async (bin: Blob, e: [number, number, number, number]) => hashBuf(decodePNG(new Uint8Array(await bin.slice(e[0], e[0] + e[1]).arrayBuffer())));
+      const sizes = new Set(gone.map((p) => from.textures[p].slice(2).join())), fresh = new Map<string, string[]>();
+      if (a && b) {
+        for (const [p, e] of Object.entries(v.textures)) if (!from.textures[p] && !engine.files.has(p) && sizes.has(e.slice(2).join())) { const k = await key(b, e); fresh.set(k, [...(fresh.get(k) ?? []), p]); }
+        for (const p of gone) { const t = fresh.get(await key(a, from.textures[p])); if (t?.length === 1) twins.set(p, t[0]); }
+      }
+    }
+    return analyse([...paths].map((path) => ({ path, json: path.endsWith('.json') && engine.files.has(path) ? engine.jsonText(path) : null })), from, v, twins);
+  });
+}
+export async function setProjectVersion(v: VanillaIndex, moves: Move[] = []) {
   const rec = engine.rec!;
   await engine.flush();
   if (Object.keys(rec.tags).length || engine.files.size) await withBusy('Sauvegarde du projet…', () => backup(`Avant passage en ${v.label}`));
   await db.putProject({ ...rec, version: v.id, format: v.format });
   await engine.open(rec.id);
+  if (moves.length) await withBusy('Copie vers les nouveaux emplacements…', () => engine.carry(moves));
 }
 
 // --- Format .nxts : une archive ZIP (JSON + PNG) lisible par n'importe quel outil ---
@@ -198,9 +219,9 @@ export async function droppedFiles(dt: DataTransfer): Promise<PickedFile[]> {
   for (const { dir, file } of list) if (dir?.isDirectory) await walk(dir); else if (file) out.push({ path: file.name, file });
   return out;
 }
-export type Decision = 'replace' | 'skip' | 'duplicate' | 'layer';
+export type Decision = 'replace' | 'skip' | 'duplicate' | 'layer' | 'merge';
 export interface ImportItem { path: string; size: number; conflict: boolean; /** texture déjà retouchée dans le projet */ edited: boolean; read: () => Promise<Uint8Array>; decision: Decision }
-export interface ImportPlan { title: string; items: ImportItem[]; ignored: string[]; meta: ReturnType<typeof readMcmeta>; loose: boolean }
+export interface ImportPlan { /** fichiers déjà identiques dans le projet */ same: number; title: string; items: ImportItem[]; ignored: string[]; meta: ReturnType<typeof readMcmeta>; loose: boolean }
 
 export async function planImport(files: PickedFile[]): Promise<ImportPlan> {
   const src: { path: string; size: number; read: () => Promise<Uint8Array> }[] = [];
@@ -216,7 +237,9 @@ export async function planImport(files: PickedFile[]): Promise<ImportPlan> {
     const p = packed ? f.path.slice(root.length) : f.path.split('/').pop()!;
     src.push({ path: p, size: f.file.size, read: async () => new Uint8Array(await f.file.arrayBuffer()) });
   }
-  const items: ImportItem[] = [], ignored: string[] = [], seen = new Set<string>();
+  const items: ImportItem[] = [], ignored: string[] = [], seen = new Set<string>(), have = new Map<string, string>();
+  let same = 0;
+  if (engine.rec) await db.eachFile(engine.rec.id, (f) => void have.set(f.path, fingerprint(f.data)));
   for (const s of src) {
     let path = safePath(s.path);
     if (!path || /(^|\/)(__MACOSX|\.git|\.DS_Store|Thumbs\.db)/.test(path)) { ignored.push(s.path); continue; }
@@ -227,10 +250,12 @@ export async function planImport(files: PickedFile[]): Promise<ImportPlan> {
     if (seen.has(path)) { ignored.push(s.path); continue; }
     seen.add(path);
     const edited = !!engine.rec?.tags[path]?.modified, conflict = engine.files.has(path) || edited;
-    items.push({ ...s, path, conflict, edited, decision: conflict ? 'skip' : 'replace' });
+    const h = have.get(path);
+    if (h && !edited && +h.split('-')[0] === s.size && fingerprint(await s.read()) === h) { same++; continue; }
+    items.push({ ...s, path, conflict, edited, decision: conflict ? (mergeable(path) && engine.files.has(path) ? 'merge' : 'skip') : 'replace' });
   }
   const m = items.find((i) => i.path === 'pack.mcmeta');
-  return { title: zips[0]?.path ?? (files[0]?.path.includes('/') ? files[0].path.split('/')[0] : `${files.length} fichier(s)`), items, ignored, meta: m ? readMcmeta(text(await m.read())) : null, loose };
+  return { title: zips[0]?.path ?? (files[0]?.path.includes('/') ? files[0].path.split('/')[0] : `${files.length} fichier(s)`), same, items, ignored, meta: m ? readMcmeta(text(await m.read())) : null, loose };
 }
 /** Une image isolée va sur la texture du même nom, sinon dans textures/block. */
 function guessPath(name: string): string {
@@ -246,7 +271,9 @@ export async function runImport(plan: ImportPlan) {
     if (list.some((i) => i.conflict)) await backup('Avant import');
     let batch: { path: string; data: Uint8Array }[] = [];
     for (let i = 0; i < list.length; i++) {
-      const it = list[i], data = await it.read();
+      const it = list[i];
+      let data = await it.read();
+      if (it.decision === 'merge') { const cur = await db.file(engine.rec!.id, it.path); try { if (cur) data = utf8(mergeJson(text(cur.data), text(data))); } catch { throw new Error(`${it.path} : JSON illisible, fusion impossible. Choisissez Remplacer ou Ignorer.`); } }
       if (it.decision === 'layer' && isPng(data)) { await imageToLayer(it.path, decodePNG(data), plan.title); continue; }
       // Le nouveau fichier d'abord : sans ses calques, la texture se recharge depuis lui.
       if (it.decision === 'replace' && engine.rec!.tags[it.path]) { await engine.addFiles([{ path: it.path, data }]); await engine.dropDoc(it.path); continue; }
