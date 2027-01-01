@@ -23,6 +23,8 @@ export function App() {
     addEventListener('popstate', pop);
     return () => { removeEventListener('dragover', ov); removeEventListener('dragleave', out); removeEventListener('drop', drop); removeEventListener('popstate', pop); };
   }, []);
+  const theme = useApp((s) => s.theme);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { if (screen === 'editor' && history.state?.nxts !== 1) history.pushState({ nxts: 1 }, ''); }, [screen]);
   return <Guard>{screen === 'home' ? <Home /> : <Editor />}<Dialogs />
     {over && <div className="dropzone">Déposez un pack, des images ou un projet .nxts</div>}

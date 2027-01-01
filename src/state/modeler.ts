@@ -4,6 +4,8 @@ import { convertFlat, editableModel, faceKeys, freeKey, isFlatModel, mirrorEl, m
 import { hexToRgb, newBuf } from '../core/pixels';
 import { encodePNG } from '../core/png';
 import { utf8 } from '../core/zip';
+import { tintBuf } from '../core/ops';
+import type { Resource } from '../core/library';
 import { engine, type Change, type ModelEdit } from './engine';
 import { app, bump, setApp, toast } from './store';
 
@@ -12,8 +14,7 @@ const get = (path: string) => (engine.me?.path === path ? engine.me.json : engin
 /** Éditeur de modèles JSON : toute modification passe par `commit` et s'annule comme un trait. */
 export const modeler = {
   /** Modèles dessinés par la ressource, celui affiché en premier. Vide : géométrie codée dans le jeu. */
-  refs(): string[] {
-    const r = engine.res;
+  refs(r: Resource | null = engine.res): string[] {
     if (!r || r.kind === 'texture') return [];
     if (r.kind === 'item') return itemModels(r.id, engine.json).map(fullId);
     if (specialBlock(r.id)) return [];
@@ -21,6 +22,30 @@ export const modeler = {
     if (!bs) return [];
     const all = [...Object.values(bs.variants ?? {}), ...(bs.multipart ?? []).map((m) => m.apply)].flat();
     return [...new Set([...stateModels(bs, engine.stateOf(r.key)), ...all].map((a) => fullId(a.model)))];
+  },
+  /**
+   * Fixe la teinte du biome dans les textures et la retire des modèles : en jeu, la couleur posée est
+   * alors exactement celle choisie. Les autres blocs qui partagent ces textures suivent.
+   */
+  async bakeTint() {
+    const r = engine.res, hex = engine.tintHex();
+    if (!r || !hex) return;
+    engine.commitFloat();
+    const t = hexToRgb(hex).map((v) => v / 255) as [number, number, number], faces = (id: string) => { const m = resolveModel(id, engine.json); return (m?.elements ?? []).flatMap((e) => Object.values(e.faces ?? {})).filter((f) => (f!.tintindex ?? -1) >= 0).map((f) => resolveTexture(f!.texture, m!.textures)); };
+    const tex = new Set(this.refs(r).flatMap(faces).filter((p): p is string => !!p)), models = new Set<string>();
+    for (const o of engine.lib) if (o.kind === 'block' && o.textures.some((p) => tex.has(p))) for (const id of this.refs(o)) if (faces(id).some((p) => p && tex.has(p))) models.add(id);
+    await Promise.all([...tex].map((p) => engine.loadTexture(p)));
+    if (engine.res !== r) return;
+    const files = [...models].map((id): Change => {
+      const path = assetPath(id, 'models'), m = editableModel(id, engine.json, own(path)), names = resolveModel(id, engine.json)!.textures;
+      for (const e of m.elements!) for (const f of Object.values(e.faces)) if (tex.has(resolveTexture(f!.texture, names) ?? '')) delete f!.tintindex;
+      return { path, data: utf8(printModel(m)) };
+    });
+    engine.history.group('Couleurs exactes', () => {
+      for (const p of tex) engine.edit('Teinte fixée', p, (d) => ({ layers: d.layers.map((l) => (l.buf ? { ...l, buf: tintBuf(l.buf, t) } : l)) }));
+      engine.editFiles('Teinte retirée du modèle', files);
+    });
+    bump('history');
   },
   isFlat: (id: string) => isFlatModel(id, engine.json),
   /** Autres blocs qui utilisent directement ce modèle : ils changeront aussi. */

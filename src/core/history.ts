@@ -13,6 +13,16 @@ export class History {
     while (this.entries.length > 1 && (bytes > this.maxBytes || this.entries.length > this.maxCount)) bytes -= this.entries.shift()!.bytes;
     this.pos = this.entries.length;
   }
+  /** Réunit en une seule étape tout ce que `fn` enregistre. */
+  group(label: string, fn: () => void) {
+    const from = this.pos;
+    this.entries.length = from;
+    fn();
+    const l = this.entries.slice(from);
+    if (l.length < 2) { if (l[0]) l[0].label = label; return; }
+    this.entries.length = this.pos = from;
+    this.push({ label, paths: [...new Set(l.flatMap((e) => e.paths))], res: l.find((e) => e.res)?.res, bytes: l.reduce((s, e) => s + e.bytes, 0), undo: () => { for (const e of [...l].reverse()) e.undo(); }, redo: () => { for (const e of l) e.redo(); } });
+  }
   undo() { if (!this.pos) return null; const e = this.entries[--this.pos]; e.undo(); return e; }
   redo() { const e = this.entries[this.pos]; if (!e) return null; this.pos++; e.redo(); return e; }
   clear() { this.entries = []; this.pos = 0; }

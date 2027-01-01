@@ -2,7 +2,8 @@ import { clipRect, fullRect, readRect, unionRect, type Buf, type Rect, type RGBA
 import { coverage, dabRadius, dabStep, dabStrength, snapCenter, type Brush } from './brush';
 
 /** Destination d'un trait : un tampon de calque (ou de masque) d'une texture. */
-export interface StrokeTarget { path: string; buf: Buf; alphaLock: boolean; isMask: boolean; clip?: Rect; sel?: Uint8Array | null }
+export interface StrokeTarget { path: string; buf: Buf; alphaLock: boolean; isMask: boolean; clip?: Rect; sel?: Uint8Array | null; /** teinte appliquée par le jeu (0-1) : la couleur posée est divisée d'autant */ tint?: RGB | null }
+export type RGB = [number, number, number];
 interface Live extends StrokeTarget { before: Uint8ClampedArray; mask: Float32Array; pending: Rect | null; total: Rect | null; clipR: Rect }
 export interface PixelPatch { path: string; buf: Buf; rect: Rect; before: Uint8ClampedArray; after: Uint8ClampedArray }
 
@@ -21,6 +22,9 @@ export class Stroke {
     /** Estompe : chaque empreinte étale la couleur ramassée au lieu d'en poser une. */
     private smudge = false,
   ) {}
+  private seen = new Map<string, boolean>();
+  /** Opacité d'un texel avant le trait : gommer une couche ne doit pas entamer celle du dessous. */
+  opaqueAtStart(path: string, x: number, y: number, now: () => boolean) { const k = `${path}|${x}|${y}`; let v = this.seen.get(k); if (v === undefined) this.seen.set(k, (v = now())); return v; }
   private batch: { t: Live; k: number; c: number }[] = [];
   private carried = new Map<number, [number, number, number, number]>();
 
@@ -95,6 +99,7 @@ export class Stroke {
       const r = t.pending, d = t.buf.data, B = t.before, w = t.buf.w;
       let [cr, cg, cb] = this.color;
       const ca = (this.color[3] / 255) * this.brush.opacity;
+      if (t.tint && !t.isMask) { cr = Math.min(255, cr / t.tint[0]); cg = Math.min(255, cg / t.tint[1]); cb = Math.min(255, cb / t.tint[2]); }
       if (t.isMask) cr = cg = cb = this.erase ? 0 : Math.round(0.3 * cr + 0.59 * cg + 0.11 * cb);
       if (!this.smudge) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
         const k = y * w + x, i = k * 4, a = t.mask[k] * ca;

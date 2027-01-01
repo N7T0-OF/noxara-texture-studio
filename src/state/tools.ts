@@ -8,7 +8,7 @@ import { walk3D, type Hit } from '../core/surface';
 import { dabRadius, type Brush } from '../core/brush';
 import { engine } from './engine';
 import { imageToLayer } from './io';
-import { app, bump, curBrush, isStroke, setApp, toast, useColor } from './store';
+import { app, bump, curBrush, isStroke, openDialog, setApp, toast, useColor } from './store';
 
 export interface Info { pressure: number; shift: boolean; alt: boolean; type: string }
 export interface Pt { x: number; y: number }
@@ -16,6 +16,10 @@ export type Preview = { kind: 'rect' | 'lasso' | 'gradient'; pts: Pt[] } | null;
 
 const pressureOf = (i: Info) => (i.type === 'pen' ? Math.pow(Math.min(1, Math.max(0.01, i.pressure)), app().pressureCurve) : 1);
 const rgba = (hex: string): RGBA => [...hexToRgb(hex), 255];
+/** Couleur à écrire pour que le jeu, une fois sa teinte appliquée, montre celle choisie. */
+const raw = (hex: string, path: string): RGBA => { const c = rgba(hex), t = engine.tintOf(path); if (t) for (let i = 0; i < 3; i++) c[i] = Math.min(255, Math.round(c[i] / t[i])); return c; };
+/** Vrai si aucune valeur de texture ne peut donner cette couleur sous la teinte du biome. */
+export const outOfTint = (hex: string, t: [number, number, number]) => hexToRgb(hex).some((v, i) => v / t[i] > 257);
 
 /** Traduit les gestes, en coordonnées de texture, en opérations sur le calque actif. */
 class Tools {
@@ -33,6 +37,16 @@ class Tools {
   private lineFrom = new Map<string, Pt>();
   private warned = '';
 
+  /**
+   * Certaines couleurs n'existent pas sous la teinte du biome. Avant la première, on demande quoi
+   * faire, une fois par ressource : mieux vaut un choix qu'un rose devenu brun.
+   */
+  private tintAsk(colors: string[]): boolean {
+    const r = engine.res, p = engine.model.quads.find((q) => q.tint >= 0)?.tex, t = p ? engine.tintOf(p) : null;
+    if (!r || !t || engine.rec?.keepTint?.includes(r.key) || !colors.some((c) => outOfTint(c, t))) return false;
+    openDialog('tint', colors.find((c) => outOfTint(c, t)));
+    return true;
+  }
   get drawing() { return !!this.stroke; }
 
   // --- Traits : communs à la 2D et à la 3D ---
@@ -48,7 +62,7 @@ class Tools {
       const t = engine.paintTarget(path);
       if (typeof t === 'string') { this.complain(t, path); return null; }
       if (!regions.has(path)) regions.set(path, engine.region(path));
-      return { path, buf: t.buf, alphaLock: t.alphaLock, isMask: t.isMask, clip: regions.get(path), sel: engine.sel?.mask };
+      return { path, buf: t.buf, alphaLock: t.alphaLock, isMask: t.isMask, clip: regions.get(path), sel: engine.sel?.mask, tint: engine.tintOf(path) };
     }, app().tool === 'smudge'));
   }
   private complain(why: string, path: string) {
@@ -95,6 +109,7 @@ class Tools {
     this.start = p;
     const s = app(), tool = i.alt && (s.tool === 'brush' || s.tool === 'fill') ? 'picker' : s.tool;
     if (tool !== 'transform') engine.commitFloat();
+    if ((tool === 'brush' || tool === 'fill' || tool === 'gradient') && this.tintAsk(tool === 'gradient' && s.gradTo === 'secondary' ? [s.primary, s.secondary] : [s.primary])) { this.start = null; return; }
     if (isStroke(tool)) {
       const st = this.begin(), pr = pressureOf(i), from = i.shift && this.lineFrom.get(path);
       const mir = this.mirrors(clip);
@@ -155,6 +170,7 @@ class Tools {
 
   // --- 3D : mêmes outils ; seul le trait de pinceau suit la surface ---
   strokeBegin3D(h: Hit, i: Info, x: number, y: number) {
+    if (app().tool === 'brush' && this.tintAsk([app().primary])) return;
     this.path = h.quad.tex;
     this.begin();
     this.last = this.raw = { x, y, p: pressureOf(i) };
@@ -176,18 +192,20 @@ class Tools {
   }
 
   // --- Outils ponctuels ---
+  pickAt(path: string, p: Pt) { this.pick(path, p); }
   private pick(path: string, p: Pt) {
     const b = engine.display(path), x = Math.floor(p.x), y = Math.floor(p.y);
     if (!b || x < 0 || y < 0 || x >= b.w || y >= b.h) return;
     const [r, g, c, a] = getPx(b, x, y);
-    if (a) setApp({ primary: rgbToHex(r, g, c) });
+    const t = engine.tintOf(path) ?? [1, 1, 1];
+    if (a) setApp({ primary: rgbToHex(Math.round(r * t[0]), Math.round(g * t[1]), Math.round(c * t[2])) });
   }
   private sample(path: string) { const t = engine.paintTarget(path); return app().sampleAll || typeof t === 'string' ? engine.display(path)! : t.buf; }
   private fill(path: string, p: Pt, clip: Rect) {
     const t = engine.paintTarget(path), s = app();
     if (typeof t === 'string') { this.warned = ''; this.complain(t, path); return; }
     const m = floodMask(this.sample(path), Math.floor(p.x), Math.floor(p.y), s.tolerance, s.contiguous, clip);
-    const sel = engine.sel?.mask, before = t.buf.data.slice(), c = rgba(s.primary);
+    const sel = engine.sel?.mask, before = t.buf.data.slice(), c = t.isMask ? rgba(s.primary) : raw(s.primary, path);
     c[3] = curBrush().opacity * 255;
     paintMask(t.buf, (k) => (sel ? Math.min(m[k], sel[k]) : m[k]), () => [...c], clip, t.alphaLock, t.isMask);
     engine.patchFrom('Remplissage', path, t.buf, before);
@@ -197,7 +215,7 @@ class Tools {
     const t = engine.paintTarget(path), s = app();
     if (typeof t === 'string') { this.warned = ''; this.complain(t, path); return; }
     if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return;
-    const c0 = rgba(s.primary), c1: RGBA = s.gradTo === 'transparent' ? [c0[0], c0[1], c0[2], 0] : rgba(s.secondary);
+    const c0 = raw(s.primary, path), c1: RGBA = s.gradTo === 'transparent' ? [c0[0], c0[1], c0[2], 0] : raw(s.secondary, path);
     const g = gradientColor([a.x, a.y], [b.x, b.y], c0, c1, s.gradKind, s.gradDither), sel = engine.sel?.mask, before = t.buf.data.slice();
     paintMask(t.buf, (k) => (sel ? sel[k] : 255), g, this.clip, t.alphaLock, t.isMask);
     engine.patchFrom('Dégradé', path, t.buf, before);
@@ -251,7 +269,7 @@ class Tools {
   fillSelection() {
     const t = this.activeBuf();
     if (!t) return;
-    const before = t.buf.data.slice(), m = engine.sel?.mask, c = rgba(app().primary);
+    const before = t.buf.data.slice(), m = engine.sel?.mask, c = raw(app().primary, engine.tex!);
     paintMask(t.buf, (k) => (m ? m[k] : 255), () => [...c], engine.region(engine.tex!), t.alphaLock, t.isMask);
     engine.patchFrom('Remplissage', engine.tex!, t.buf, before);
   }

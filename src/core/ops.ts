@@ -225,6 +225,8 @@ export function checkSize(path: string, w: number, h: number, anim: AnimMeta | n
 }
 
 /** Réglages du calque : flou en pixels, teinte en degrés, le reste en facteurs (1 = inchangé). */
+/** Multiplie les couleurs par une teinte, sans toucher à l'opacité. */
+export function tintBuf(b: Buf, [r, g, k]: [number, number, number]): Buf { const o = cloneBuf(b); for (let i = 0; i < o.data.length; i += 4) { o.data[i] *= r; o.data[i + 1] *= g; o.data[i + 2] *= k; } return o; }
 export interface Adjust { blur: number; hue: number; sat: number; bri: number; con: number }
 export const NO_ADJUST: Adjust = { blur: 0, hue: 0, sat: 1, bri: 1, con: 1 };
 /** Applique les réglages à `r`, limités à la sélection. Le flou ne mélange jamais deux zones voisines de la texture. */

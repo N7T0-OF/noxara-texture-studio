@@ -39,7 +39,7 @@ export function View3D({ main }: { main: boolean }) {
     let gl: THREE.WebGLRenderer;
     try { gl = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }); } catch { host.textContent = 'WebGL n’est pas disponible dans ce navigateur : la vue 3D est désactivée, la 2D reste utilisable.'; return; }
     gl.outputColorSpace = THREE.LinearSRGBColorSpace;
-    gl.setClearColor(0x3b4454);
+    gl.setClearColor(app().bg);
     const el = gl.domElement;
     el.className = 'viewport';
     el.dataset.testid = 'view3d';
@@ -187,6 +187,26 @@ export function View3D({ main }: { main: boolean }) {
       }
       return e.t;
     };
+    /** Guide de dessin et arêtes, tracés juste au-dessus des faces. */
+    const marks = new THREE.Group();
+    scene.add(marks);
+    const buildMarks = () => {
+      drop(marks);
+      need = true;
+      const { guide: g, edges } = app();
+      if (!g.on && !edges) return;
+      const a: number[] = [], b: number[] = [];
+      for (const q of engine.model.quads) {
+        const O = add(q.o, mul(q.n, 0.02)), line = (o: number[], s0: number, t0: number, s1: number, t1: number) => { for (const [s, t] of [[s0, t0], [s1, t1]]) o.push(...add(O, add(mul(q.eu, s), mul(q.ev, t)))); };
+        if (edges) { line(b, 0, 0, 1, 0); line(b, 1, 0, 1, 1); line(b, 1, 1, 0, 1); line(b, 0, 1, 0, 0); }
+        const f = g.on && a.length < 240000 ? engine.frameInfo(q.tex) : null;
+        if (!f) continue;
+        for (const [i, n] of [[0, f.fw], [1, f.fh]] as const) { const lo = Math.min(q.uv[i], q.uv[i + 2]) * n, hi = Math.max(q.uv[i], q.uv[i + 2]) * n; for (let k = Math.ceil(lo / g.size) * g.size; k <= hi + 1e-6; k += g.size) { const s = (k / n - q.uv[i]) / (q.uv[i + 2] - q.uv[i]); if (i) line(a, 0, s, 1, s); else line(a, s, 0, s, 1); } }
+      }
+      if (a.length) marks.add(lines(a, new THREE.Color(g.color).getHex(), g.opacity));
+      if (b.length) marks.add(lines(b, 0xffffff, 0.65));
+      marks.traverse((o) => { o.renderOrder = 9000; });
+    };
     const rebuild = () => {
       const s = app();
       root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } });
@@ -221,6 +241,7 @@ export function View3D({ main }: { main: boolean }) {
         root.add(m);
       });
       for (const [p, e] of texs) if (!used.has(p)) { e.t.dispose(); texs.delete(p); } else { e.stale = true; }
+      buildMarks();
       frame();
     };
     /** Recentre la caméra sur un nouveau modèle sans bouger quand seul l'état change. */
@@ -309,15 +330,16 @@ export function View3D({ main }: { main: boolean }) {
       end() { if (held) { const { label } = held; held = null; modeler.commit(label); return; } if (job === 'stroke') tools.strokeEnd3D(); else tools.up(); job = null; plane = null; },
       cancel() { if (held) { held = null; modeler.cancel(); return; } tools.cancel(); job = null; plane = null; },
       pan(dx, dy, e) {
+        if (app().lockCam) { clickFace = null; return; }
         goal = null;
         if (Math.abs(dx) + Math.abs(dy) > 0) clickFace = null;
         if (e.shiftKey || e.buttons === 4) { const k = 1 / pxPerUnit(), c = cam(), r = new THREE.Vector3(), u = new THREE.Vector3(); c.matrixWorld.extractBasis(r, u, new THREE.Vector3()); target.addScaledVector(r, -dx * k).addScaledVector(u, dy * k); } else if (app().tool === 'zoom' && e.buttons === 1) dist = Math.min(600, Math.max(6, dist * Math.exp(dy / 120)));
         else { yaw -= dx * 0.45; pitch = Math.max(-90, Math.min(90, pitch + dy * 0.45)); }
         place();
       },
-      pinch(_cx, _cy, dx, dy, k) { goal = null; yaw -= dx * 0.45; pitch = Math.max(-90, Math.min(90, pitch + dy * 0.45)); dist = Math.min(600, Math.max(6, dist / k)); place(); },
-      tap2: () => engine.undo(),
-      tap3: () => engine.redo(),
+      pinch(_cx, _cy, dx, dy, k) { if (app().lockCam) return; goal = null; yaw -= dx * 0.45; pitch = Math.max(-90, Math.min(90, pitch + dy * 0.45)); dist = Math.min(600, Math.max(6, dist / k)); place(); },
+      pick(x, y) { if (!mainRef.current || modeling()) return false; const h = hit(x, y); if (!h) return false; clickFace = null; tools.pickAt(h.quad.tex, { x: h.x, y: h.y }); return true; },
+      fit: () => api.go('reset'),
     });
     const release = () => { if (clickFace != null && !job && modeling()) { const q = engine.model.quads[clickFace]; clickFace = null; if (q) modeler.select(q.el!, additive, q.dir); else if (!additive) modeler.select(null); return; } if (clickFace != null && !job) { const q = engine.model.quads[clickFace]; if (q) engine.setTex(q.tex, clickFace); clickFace = null; } };
     host.addEventListener('pointerup', release);
@@ -329,6 +351,8 @@ export function View3D({ main }: { main: boolean }) {
       if (s.rev.model !== prev.rev.model || s.tint !== prev.tint || s.shade !== prev.shade) rebuild();
       if (s.activeFace !== prev.activeFace || s.rev.model !== prev.rev.model) showFace();
       if (s.rev.model !== prev.rev.model || s.mode3d !== prev.mode3d || s.gizmo !== prev.gizmo || s.view !== prev.view) buildGizmo();
+      if (s.bg !== prev.bg) { gl.setClearColor(s.bg); need = true; }
+      if (s.guide !== prev.guide || s.edges !== prev.edges) buildMarks();
       if (s.ortho !== prev.ortho || s.view !== prev.view) { place(); showFace(); }
       if (s.playing !== prev.playing) for (const e of texs.values()) e.stale = true;
       prev = s;
@@ -339,7 +363,7 @@ export function View3D({ main }: { main: boolean }) {
     rebuild();
     place();
     buildGizmo();
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); unbind(); off(); unsub(); host.removeEventListener('pointerup', release); host.removeEventListener('wheel', wheel); for (const e of texs.values()) e.t.dispose(); drop(ground); drop(gizmo); gl.dispose(); el.remove(); };
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); unbind(); off(); unsub(); host.removeEventListener('pointerup', release); host.removeEventListener('wheel', wheel); for (const e of texs.values()) e.t.dispose(); drop(ground); drop(gizmo); drop(marks); gl.dispose(); el.remove(); };
   }, []);
   return <div ref={ref} className="viewport-host" onDoubleClick={() => { if (!main) setApp({ view: '3d' }); }} />;
 }

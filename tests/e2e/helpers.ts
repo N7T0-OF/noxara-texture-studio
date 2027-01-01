@@ -46,7 +46,9 @@ export async function newProject(page: Page, name = 'Essai') {
 /** Choisit une entrée du panneau Actions. */
 export async function action(page: Page, name: string) {
   await page.getByRole('button', { name: 'Actions', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Actions' }).getByRole('button', { name }).click();
+  const p = page.getByRole('dialog', { name: 'Actions' }), b = p.getByRole('button', { name });
+  for (const t of ['Ajouter', 'Toile', 'Partager', 'Préf.', 'Aide']) { await p.getByRole('button', { name: t, exact: true }).click(); if (await b.count()) break; }
+  await b.first().click();
 }
 export async function pick(page: Page, click: () => Promise<void>, ...files: { name: string; buffer: Buffer }[]) {
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), click()]);

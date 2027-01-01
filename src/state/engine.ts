@@ -5,9 +5,9 @@ import { compositeRect, findLayer, isLocked, newDoc, type Layer, type TexDoc } f
 import { blockTextures, buildLibrary, itemElements, itemLayers, specialBlock, tintFor, type Resource } from '../core/library';
 import { assetPath, cubeQuads, defaultState, elementQuads, MISSING, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Dir, type Model, type ModelJson, type Quad } from '../core/model';
 import { textureSignature } from '../core/modeledit';
-import { clipRect, cloneBuf, fullRect, hashBuf, newBuf, readRect, writeRect, type Buf, type Rect } from '../core/pixels';
+import { clipRect, cloneBuf, fullRect, hashBuf, hexToRgb, newBuf, readRect, writeRect, type Buf, type Rect } from '../core/pixels';
 import { decodePNG, encodePNG, pngSize } from '../core/png';
-import { adjustBuf, resizeBuf, type Adjust, type Float, type Interp } from '../core/ops';
+import { adjustBuf, resizeBuf, tintBuf, type Adjust, type Float, type Interp } from '../core/ops';
 import type { PixelPatch } from '../core/stroke';
 import type { TexInfo } from '../core/surface';
 import type { VanillaIndex } from '../core/vanilla';
@@ -164,7 +164,8 @@ class Engine {
     } catch (e) { toast(`${path.split('/').pop()} : ${(e as Error).message}`, 'error'); }
   }
   private async loadOriginal(path: string) {
-    if (!this.orig.has(path)) this.orig.set(path, (await this.readVanilla(path)) ?? (await this.readSource(path).catch(() => null)));
+    const b = (await this.readVanilla(path)) ?? (await this.readSource(path).catch(() => null)), t = this.bakedTint(path);
+    this.orig.set(path, b && t ? tintBuf(b, t) : b);
   }
   /** Tampon pour une vignette, sans garder la texture en mémoire vive. */
   async preview(path: string): Promise<Buf | null> {
@@ -312,6 +313,23 @@ class Engine {
     if (outer !== 'show') m = { ...m, quads: m.quads.filter((q) => !q.overlay || outer === 'paint').map((q) => ({ ...q, overlay: false })) };
     this.model = m;
     bump('model');
+  }
+  /** Teinte (0-1) que le jeu applique partout où cette texture est affichée, ou `null`. */
+  tintOf(path: string | null): [number, number, number] | null {
+    const h = app().tint ? this.tintHex() : null;
+    if (!h || !path || this.model.kind !== 'block') return null;
+    let on = false;
+    for (const q of this.model.quads) if (q.tex === path) { if (q.tint < 0) return null; on = true; }
+    return on ? (hexToRgb(h).map((v) => v / 255) as [number, number, number]) : null;
+  }
+  /** Teinte que le modèle Vanilla demandait et que le projet a fixée dans la texture. */
+  bakedTint(path: string): [number, number, number] | null {
+    const h = this.tintHex(), r = this.res, v = this.vanilla?.json;
+    if (!h || !r || !v || !this.model.quads.some((q) => q.tex === path && q.tint < 0)) return null;
+    const cache = new Map<string, unknown>(), get = (p: string) => { if (!cache.has(p)) cache.set(p, v[p] ? JSON.parse(v[p]) : null); return cache.get(p); }, bs = get(assetPath(r.id, 'blockstates')) as BlockStateJson | null;
+    if (!bs) return null;
+    const on = stateModels(bs, this.stateOf(r.key)).some((a) => { const m = resolveModel(a.model, get); return !!m?.elements && elementQuads(m.elements, m.textures).some((q) => q.tex === path && q.tint >= 0); });
+    return on ? (hexToRgb(h).map((k) => k / 255) as [number, number, number]) : null;
   }
   tintHex() { return this.res ? tintFor(this.res.id) : null; }
 
@@ -512,6 +530,7 @@ class Engine {
     const old = changes.map((c): Change => { const t = this.files.has(c.path) ? this.pjson.get(c.path) : undefined; return { path: c.path, data: t === undefined ? null : utf8(t), own: this.files.get(c.path)?.own }; });
     const sig = () => changes.map((c) => (c.path.endsWith('.json') ? (this.pjson.has(c.path) ? textureSignature(this.json(c.path) as ModelJson) : '') : String(this.files.has(c.path)))).join('|');
     const put = (list: Change[]) => {
+      this.orig.clear();
       const was = sig();
       void this.storeFiles(list);
       if (sig() !== was) this.rebuildLibrary();
@@ -570,9 +589,11 @@ class Engine {
   }
   /** Repart de la source ; annulable, les calques restent dans l'historique. */
   async resetDoc(path: string) {
-    const s = await this.readSource(path);
+    let s = await this.readSource(path);
+    const t = this.bakedTint(path);
+    if (s && t) s = tintBuf(s, t);
     if (!s) { toast('Cette texture n’a pas de source à restaurer.', 'error'); return; }
-    this.edit('Retour à l’original', path, () => { const { layers, activeId, w, h, anim } = newDoc(path, s, this.sourceAnim(path), ''); return { layers, activeId, w, h, anim, srcHash: hashBuf(s), editMask: false }; });
+    this.edit('Retour à l’original', path, () => { const { layers, activeId, w, h, anim } = newDoc(path, s, this.sourceAnim(path), ''); return { layers, activeId, w, h, anim, srcHash: t ? 'teinte' : hashBuf(s), editMask: false }; });
   }
   /** Oublie une texture du projet avant son remplacement par un import. */
   async dropDoc(path: string) {

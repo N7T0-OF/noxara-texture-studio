@@ -3,15 +3,17 @@ import { Trash2 } from 'lucide-react';
 import { frameSize } from '../core/animation';
 import { checkSize, INTERPOLATIONS, resizeBuf, RESOLUTIONS, type Interp } from '../core/ops';
 import { decodePNG, isPng } from '../core/png';
-import type { Buf } from '../core/pixels';
+import { hexToRgb, rgbToHex, type Buf } from '../core/pixels';
+import { modeler } from '../state/modeler';
 import type { McVersion, VanillaIndex } from '../core/vanilla';
 import { db } from '../state/db';
 import { engine } from '../state/engine';
 import { archiveVersion, createProject, decodeImage, exportPack, exportProject, installArchive, installFolder, installVersion, listVersions, pickFiles, planExport, renderIcon, runImport, setProjectVersion, type Decision, type ExportMode, type ImportPlan } from '../state/io';
-import { closeDialog, setApp, toast, useApp } from '../state/store';
+import { closeDialog, openDialog, setApp, toast, useApp } from '../state/store';
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
 import { drawFlat } from './thumbs';
+import { GesturesDialog } from './Actions';
 import { ModelJsonDialog, NewTexDialog, TexPickDialog } from './Model';
 
 const fail = (e: unknown) => toast((e as Error).message || String(e), 'error');
@@ -110,19 +112,26 @@ function SettingsDialog() {
   const load = () => { void db.vanillaList().then(setVan); void navigator.storage?.estimate?.().then(setUse); void navigator.storage?.persisted?.().then(setKept); };
   useEffect(load, []);
   return <Dialog title="Paramètres">
-    <section><h3>Dessin</h3><Select label="Dessin au doigt" value={s.fingerDraws} options={{ auto: 'Jusqu’au premier coup de stylet', always: 'Toujours', never: 'Jamais (le doigt déplace la vue)' }} onChange={(fingerDraws) => setApp({ fingerDraws })} />
-      {s.penSeen && s.fingerDraws === 'auto' && <p className="note">Stylet détecté : le doigt déplace la vue et la paume est ignorée. <button type="button" className="link" onClick={() => setApp({ penSeen: false })}>Oublier le stylet</button></p>}
-      <label className="field slider"><span>Sensibilité à la pression</span><input type="range" min={0.3} max={2.5} step={0.1} value={s.pressureCurve} onChange={(e) => setApp({ pressureCurve: +e.target.value })} /><output>{s.pressureCurve < 0.9 ? 'Douce' : s.pressureCurve > 1.1 ? 'Ferme' : 'Linéaire'}</output></label></section>
-    <section><h3>Interface</h3><Toggle label="Outils à droite" hint="Pour les gauchers" on={s.leftHanded} onChange={(leftHanded) => setApp({ leftHanded })} /><Toggle label="Aperçu de l’autre vue en vignette" on={s.pip} onChange={(pip) => setApp({ pip })} /><button type="button" className="link" disabled={!Object.keys(s.pos).length} onClick={() => setApp({ pos: {}, panelWidth: 300 })}>Remettre les panneaux à leur place</button></section>
+    <section><h3>Interface</h3><p className="note">Les réglages de dessin et d’affichage sont dans Actions, onglet Préf.</p><div className="row wrap"><button type="button" className="btn" onClick={() => openDialog('gestures')}>Commandes gestuelles</button><button type="button" className="btn" disabled={!Object.keys(s.pos).length} onClick={() => setApp({ pos: {}, panelWidth: 300 })}>Remettre les panneaux à leur place</button></div></section>
     <section><h3>Stockage local</h3><p>{use.usage != null ? `${(use.usage / 1e6).toFixed(0)} Mo utilisés${use.quota ? ` sur ${(use.quota / 1e9).toFixed(0)} Go autorisés` : ''}.` : ''} {kept === false && <button type="button" className="link" onClick={async () => setKept((await navigator.storage.persist?.()) ?? null)}>Demander un stockage permanent</button>}{kept && 'Le navigateur ne l’effacera pas de lui-même.'}</p>
       <ul className="conf">{van.map((v) => <li key={v.id}><span>Minecraft {v.label}</span><small>{Object.keys(v.textures).length} textures · {(v.size / 1e6).toFixed(1)} Mo</small><Btn tip={`Supprimer les ressources ${v.label}`} className="sm" disabled={engine.rec?.version === v.id} onClick={async () => { await db.deleteVanilla(v.id); load(); }}><Trash2 /></Btn></li>)}</ul></section>
     <p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets ne quittent jamais cet appareil. Logiciel non officiel, sans lien avec Mojang ni Microsoft.</p>
   </Dialog>;
 }
 const KEYS: [string, string][] = [['B / S / E', 'Pinceau / estompe / gomme'], ['M, L, W', 'Sélection : rectangle, lasso, baguette'], ['I ou Alt', 'Pipette'], ['G / D', 'Pot de peinture / dégradé'], ['V / T', 'Déplacer / transformer'], ['H ou Espace', 'Déplacer la vue'], ['[ et ]', 'Taille du pinceau'], ['0 à 9', 'Opacité'], ['X', 'Échanger les couleurs'], ['1, 2, 3 avec Alt', 'Vue 2D, 3D, côte à côte'], ['C', 'Comparer avec l’original (maintenir)'], ['Ctrl Z / Ctrl Maj Z', 'Annuler / rétablir'], ['Ctrl C, X, V, A, D', 'Copier, couper, coller, tout sélectionner, désélectionner'], ['Ctrl Maj I', 'Inverser la sélection'], ['Suppr', 'Effacer la sélection'], ['Entrée / Échap', 'Appliquer / annuler la transformation'], ['Maj clic', 'Ligne droite depuis le dernier point'], ['Tab', 'Masquer l’interface'], ['Ctrl E / Ctrl S', 'Exporter / sauvegarder'], ['F', 'Recentrer la vue']];
-const Help = () => <Dialog title="Raccourcis et gestes"><dl className="keys">{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h3>Au doigt</h3><dl className="keys"><div><dt>Deux doigts</dt><dd>Zoomer, déplacer et pivoter le canevas ; tourner le modèle en 3D</dd></div><div><dt>Toucher à deux doigts</dt><dd>Annuler</dd></div><div><dt>Toucher à trois doigts</dt><dd>Rétablir</dd></div><div><dt>En 3D, hors du bloc</dt><dd>Un doigt tourne la caméra</dd></div></dl></Dialog>;
+const Help = () => <Dialog title="Raccourcis et gestes"><dl className="keys">{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h3>Au doigt</h3><dl className="keys"><div><dt>Deux doigts</dt><dd>Zoomer, déplacer et pivoter le canevas ; tourner le modèle en 3D</dd></div><div><dt>Toucher à deux doigts</dt><dd>Annuler ; maintenir pour annuler en série</dd></div><div><dt>Toucher à trois doigts</dt><dd>Rétablir</dd></div><div><dt>Doigt maintenu</dt><dd>Pipette</dd></div><div><dt>Trois doigts vers le bas</dt><dd>Copier, couper, coller</dd></div><div><dt>Trois doigts frottés</dt><dd>Effacer le calque</dd></div><div><dt>Toucher à quatre doigts</dt><dd>Plein écran</dd></div><div><dt>Pincement rapide</dt><dd>Ajuster à l’écran</dd></div><div><dt>En 3D, hors du bloc</dt><dd>Un doigt tourne la caméra</dd></div></dl></Dialog>;
 function Confirm({ title, text, ok, run }: { title: string; text: string; ok: string; run: () => void }) { return <Dialog title={title} footer={<><button type="button" className="btn" onClick={closeDialog}>Annuler</button><button type="button" className="btn pri" autoFocus onClick={() => { closeDialog(); run(); }}>{ok}</button></>}><p>{text}</p></Dialog>; }
 
+/** Une couleur impossible sous la teinte du biome : deux issues, montrées avant de choisir. */
+function TintDialog({ color }: { color: string }) {
+  const r = engine.res!, hex = engine.tintHex() ?? '#ffffff', t = hexToRgb(hex), got = rgbToHex(...(hexToRgb(color).map((v, i) => Math.round((Math.min(255, (v * 255) / t[i]) * t[i]) / 255)) as [number, number, number]));
+  return <Dialog title="Cette couleur changerait en jeu">
+    <p>Minecraft recolore une partie de « {r.name} » selon le biome. Votre couleur y serait différente de celle des autres faces.</p>
+    <div className="tints"><div><i style={{ background: color }} />Votre couleur</div><div><i style={{ background: got }} />Ce que montrerait le jeu</div></div>
+    <button type="button" className="choice pri" onClick={() => { closeDialog(); void modeler.bakeTint().then(() => toast('Couleurs exactes activées. Vous pouvez dessiner.', 'ok'), fail); }}><b>Garder ma couleur exacte</b><small>Le vert actuel est fixé dans la texture. Le bloc aura la même couleur dans tous les biomes.</small></button>
+    <button type="button" className="choice" onClick={() => { const rec = engine.rec!; rec.keepTint = [...(rec.keepTint ?? []), r.key]; engine.touchRec(); closeDialog(); }}><b>Garder la teinte du biome</b><small>L’herbe varie selon les biomes. Les couleurs vives y seront approchées.</small></button>
+  </Dialog>;
+}
 export function Dialogs() {
   const d = useApp((s) => s.dialog), data = useApp((s) => s.dialogData);
   switch (d) {
@@ -131,9 +140,11 @@ export function Dialogs() {
     case 'import': return <ImportDialog plan={data as ImportPlan} />;
     case 'export': return <ExportDialog />;
     case 'resize': return engine.doc ? <ResizeDialog /> : null;
+    case 'tint': return engine.res ? <TintDialog color={data as string} /> : null;
     case 'texpick': return engine.me ? <TexPickDialog data={data as Parameters<typeof TexPickDialog>[0]['data']} /> : null;
     case 'newtex': return engine.me ? <NewTexDialog /> : null;
     case 'modeljson': return engine.me ? <ModelJsonDialog /> : null;
+    case 'gestures': return <GesturesDialog />;
     case 'settings': return <SettingsDialog />;
     case 'help': return <Help />;
     case 'confirm': return <Confirm {...(data as Parameters<typeof Confirm>[0])} />;

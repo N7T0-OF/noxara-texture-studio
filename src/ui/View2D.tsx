@@ -7,7 +7,7 @@ import type { Dir } from '../core/model';
 import { modeler } from '../state/modeler';
 import { tools, type Pt } from '../state/tools';
 import { bindGestures } from './gestures';
-import { bufCanvas } from './thumbs';
+import { bufCanvas, tintedCanvas } from './thumbs';
 
 interface View { k: number; x: number; y: number; rot: number }
 export const view2d = { fit: () => {}, zoom: (_: number) => {}, focus: () => {}, scale: 1, toScreen: (_x: number, _y: number): Pt => ({ x: 0, y: 0 }) };
@@ -103,14 +103,14 @@ export function View2D({ main }: { main: boolean }) {
       need = false;
       const d = el.width / W;
       x.setTransform(d, 0, 0, d, 0, 0);
-      x.fillStyle = '#3b4454';
+      x.fillStyle = s.bg;
       x.fillRect(0, 0, W, H);
       const path = engine.tex, b = path && engine.display(path);
       if (!b || !path) return;
       const r = region(), key = `${path}|${r.w}x${r.h}`;
       if (key !== lastKey) { lastKey = key; fit(); }
       if (mainRef.current && view2d.scale !== v.k) { view2d.scale = v.k; window.dispatchEvent(new Event('nxts-zoom')); }
-      const info = engine.frameInfo(path), src = bufCanvas(b);
+      const info = engine.frameInfo(path), tint = engine.tintOf(path), src = tint ? tintedCanvas(b, tint) : bufCanvas(b);
       const place = () => { x.setTransform(d, 0, 0, d, 0, 0); x.translate(v.x, v.y); x.rotate(v.rot); x.scale(v.k, v.k); x.translate(-r.w / 2, -r.h / 2); };
       place();
       x.save();
@@ -131,6 +131,12 @@ export function View2D({ main }: { main: boolean }) {
         for (let i = 1; i < r.w; i++) { x.moveTo(i, 0); x.lineTo(i, r.h); }
         for (let j = 1; j < r.h; j++) { x.moveTo(0, j); x.lineTo(r.w, j); }
         x.strokeStyle = 'rgba(0,0,0,.28)'; x.stroke();
+      }
+      if (s.guide.on) {
+        const g = s.guide, o = new Path2D();
+        for (let i = 0; i <= r.w; i += g.size) { o.moveTo(i, 0); o.lineTo(i, r.h); }
+        for (let j = 0; j <= r.h; j += g.size) { o.moveTo(0, j); o.lineTo(r.w, j); }
+        x.globalAlpha = g.opacity; x.strokeStyle = g.color; x.lineWidth = g.width * px; x.stroke(o); x.globalAlpha = 1;
       }
       if (s.fullStrip && info && info.count > 1) { x.beginPath(); for (let i = 1; i < info.count; i++) { x.moveTo(0, i * info.fh); x.lineTo(r.w, i * info.fh); } x.strokeStyle = '#38bdf8'; x.lineWidth = 2 * px; x.stroke(); }
       x.translate(-r.x, -r.y);
@@ -177,7 +183,7 @@ export function View2D({ main }: { main: boolean }) {
         return;
       }
       const hv = tools.hover;
-      if (hv && full && isStroke(s.tool)) {
+      if (hv && full && s.cursor && isStroke(s.tool)) {
         const br = curBrush(s), R = br.size / 2;
         x.lineWidth = px;
         for (const col of ['rgba(0,0,0,.8)', 'rgba(255,255,255,.9)']) {
@@ -245,8 +251,8 @@ export function View2D({ main }: { main: boolean }) {
       pan(dx, dy) { v = { ...v, x: v.x + dx, y: v.y + dy }; need = true; },
       pinch(cx, cy, dx, dy, k, rot) { v = { ...v, x: v.x + dx, y: v.y + dy }; zoomAt(cx, cy, k, rot); },
       hover(sx, sy, inside) { tools.hover = inside ? toTex(sx, sy) : null; need = true; },
-      tap2: () => engine.undo(),
-      tap3: () => engine.redo(),
+      pick(sx, sy) { if (!engine.tex || uvMode()) return false; tools.pickAt(engine.tex, toTex(sx, sy)); return true; },
+      fit: () => fit(),
     });
     let spaceDown = false;
     const key = (e: KeyboardEvent) => { if (e.code === 'Space' && !(e.target as HTMLElement).closest?.('input,textarea,select,button')) { spaceDown = e.type === 'keydown'; el.style.cursor = spaceDown ? 'grab' : ''; } };

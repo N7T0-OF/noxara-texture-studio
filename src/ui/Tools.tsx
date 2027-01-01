@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowLeftRight, Blend, BoxSelect, Brush as BrushI, Check, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid2x2, Hand, Lasso, Move, PaintBucket, Pencil, Pipette, Plus, Pointer, Redo2, RotateCcw, RotateCw, Settings2, SprayCan, Star, Trash2, Undo2, Upload, WandSparkles, X, ZoomIn, Scaling, SquareSplitHorizontal, SquareSplitVertical, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Blend, BoxSelect, Brush as BrushI, Check, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid2x2, Hand, Lasso, Move, PaintBucket, Pencil, PenLine, Pipette, Plus, Pointer, Redo2, RotateCcw, RotateCw, Settings2, SprayCan, Star, Trash2, Undo2, Upload, WandSparkles, X, ZoomIn, Scaling, SquareSplitHorizontal, SquareSplitVertical, Sparkles } from 'lucide-react';
 import { coverage, parseBrushes, type Brush } from '../core/brush';
 import { NO_ADJUST, resizeBuf, type Adjust } from '../core/ops';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from '../core/pixels';
@@ -8,6 +8,7 @@ import { decodeImage, download, pickFiles } from '../state/io';
 import { brushKey, curBrush, isStroke, patchBrush, setApp, toast, useApp, type Tool } from '../state/store';
 import { tools } from '../state/tools';
 import { utf8 } from '../core/zip';
+import { fingerPaints } from './gestures';
 import { ModelBar } from './Model';
 import { Btn, Floating, Select, Seg, Slider, Toggle } from './bits';
 
@@ -55,7 +56,9 @@ export function ContextBar() {
   const sym = <><Btn tip={s.view === '3d' ? 'Symétrie gauche-droite du modèle' : 'Symétrie verticale'} className="sm" on={s.symX} onClick={() => setApp({ symX: !s.symX })}><SquareSplitHorizontal /></Btn><Btn tip={s.view === '3d' ? 'Symétrie avant-arrière du modèle' : 'Symétrie horizontale'} className="sm" on={s.symY} onClick={() => setApp({ symY: !s.symY })}><SquareSplitVertical /></Btn></>;
   const tol = <label className="mini">Tolérance<input type="range" min={0} max={0.6} step={0.01} value={s.tolerance} onChange={(e) => setApp({ tolerance: +e.target.value })} /></label>;
   const flips = <><Btn tip="Miroir horizontal" className="sm" onClick={() => tools.flip('h')}><FlipHorizontal2 /></Btn><Btn tip="Miroir vertical" className="sm" onClick={() => tools.flip('v')}><FlipVertical2 /></Btn><Btn tip="Tourner à gauche" className="sm" onClick={() => tools.rotate90(-1)}><RotateCcw /></Btn><Btn tip="Tourner à droite" className="sm" onClick={() => tools.rotate90(1)}><RotateCw /></Btn></>;
+  const draws = fingerPaints(s), touch = s.penSeen || matchMedia('(any-pointer: coarse)').matches;
   return <div className="ctx glass" role="toolbar" aria-label="Options de l’outil">
+    {touch && <Btn tip={draws ? 'Le doigt dessine. Toucher pour passer au stylet seul' : 'Stylet seul. Toucher pour peindre aussi avec le doigt'} className="sm" on={!draws} onClick={() => { setApp({ fingerDraws: draws ? 'never' : 'always' }); toast(draws ? 'Stylet seul : le doigt déplace la vue.' : 'Le doigt dessine.'); }}>{draws ? <Pointer /> : <PenLine />}</Btn>}
     {isStroke(s.tool) && <><button type="button" className="chip" aria-expanded={s.brushOpen} onClick={() => setApp({ brushOpen: !s.brushOpen, menu: null })}>{s.tool !== 'brush' && `${TOOLS[s.tool][0]} · `}{curBrush(s).name}</button>{sym}</>}
     {s.tool === 'select' && <><Seg label="Forme de sélection" value={s.selShape} onChange={(selShape) => setApp({ selShape })} options={[['rect', <BoxSelect key="r" />, 'Rectangle'], ['lasso', <Lasso key="l" />, 'Lasso'], ['wand', <WandSparkles key="w" />, 'Baguette magique']]} /><Seg label="Mode" value={s.selMode} onChange={(selMode) => setApp({ selMode })} options={[['replace', 'Nouvelle'], ['add', 'Ajouter'], ['subtract', 'Retirer']]} />{s.selShape === 'wand' && tol}</>}
     {(s.tool === 'fill' || s.tool === 'gradient') && <Seg label="Remplissage" value={s.tool} onChange={selectTool} options={[['fill', 'Pot'], ['gradient', 'Dégradé']]} />}

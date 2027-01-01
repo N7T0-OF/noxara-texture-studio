@@ -12,6 +12,18 @@ export function bufCanvas(b: Buf): HTMLCanvasElement {
   if (e.rev !== b.rev) { e.c.getContext('2d')!.putImageData(new ImageData(b.data as Uint8ClampedArray<ArrayBuffer>, b.w, b.h), 0, 0); e.rev = b.rev; }
   return e.c;
 }
+const tinted = new WeakMap<Buf, { rev: string; c: HTMLCanvasElement }>();
+/** Même image, colorée comme le jeu la colore : la 2D et la 3D montrent les mêmes couleurs. */
+export function tintedCanvas(b: Buf, t: [number, number, number]): HTMLCanvasElement {
+  const rev = `${b.rev}|${t.join()}`, o = tinted.get(b);
+  if (o?.rev === rev) return o.c;
+  const c = o?.c ?? document.createElement('canvas'), d = new Uint8ClampedArray(b.data.length), s = b.data;
+  c.width = b.w; c.height = b.h;
+  for (let i = 0; i < d.length; i += 4) { d[i] = s[i] * t[0]; d[i + 1] = s[i + 1] * t[1]; d[i + 2] = s[i + 2] * t[2]; d[i + 3] = s[i + 3]; }
+  c.getContext('2d')!.putImageData(new ImageData(d, b.w, b.h), 0, 0);
+  tinted.set(b, { rev, c });
+  return c;
+}
 /** Texture plate centrée dans le canvas, première image seulement. */
 export function drawFlat(c: HTMLCanvasElement, b: Buf, path?: string) {
   const x = c.getContext('2d')!, f = frameSize(b.w, b.h, path ? engine.anim(path) : null);

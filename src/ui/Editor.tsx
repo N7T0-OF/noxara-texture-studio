@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Columns2, Download, FolderInput, Grid3x3, History, Keyboard, Layers, Library, Maximize, Pause, PictureInPicture2, Play, Settings, SlidersHorizontal, SquareSplitHorizontal, Scaling, Trash2, Upload, WandSparkles, Wrench } from 'lucide-react';
+import { Box, Columns2, Grid3x3, History, Layers, Library, Lock, LockOpen, Maximize, Minimize, Pause, PictureInPicture2, Play, SlidersHorizontal, SquareSplitHorizontal, WandSparkles, Wrench } from 'lucide-react';
 import { RESOLUTIONS } from '../core/ops';
 import { engine } from '../state/engine';
-import { decodeImage, imageToLayer, pickFiles } from '../state/io';
+import { decodeImage, imageToLayer } from '../state/io';
 import { openDialog, patchBrush, curBrush, setApp, toast, useApp, type PanelTab } from '../state/store';
 import { modeler } from '../state/modeler';
 import { tools } from '../state/tools';
-import { Btn, Floating, Rename, Seg } from './bits';
-import { openFiles } from './Home';
+import { ActionsPanel, TouchMenu } from './Actions';
+import { Btn, Floating, Seg } from './bits';
 import { LayersPanel } from './Layers';
 import { ModelPanel } from './Model';
 import { HistoryPanel, LibraryPanel, PropsPanel } from './Panels';
@@ -48,22 +48,6 @@ function TopBar() {
       <button type="button" className="disc" style={{ background: s.primary }} aria-label={`Couleur principale ${s.primary}`} title="Couleurs" aria-expanded={s.colorOpen} onClick={() => setApp({ colorOpen: !s.colorOpen })} /></div>
   </header>;
 }
-function ActionsPanel() {
-  const s = useApp(), [ren, setRen] = useState(false), close = () => setApp({ menu: null }), go = (f: () => unknown) => () => { close(); void f(); };
-  return <Floating id="actions" title="Actions" className="menupop" onClose={close}>
-    <div className="proj"><Rename value={engine.rec!.name} editing={ren} setEditing={setRen} onDone={(name) => { engine.rec!.name = name; engine.touchRec(); setApp({}); }} />{!ren && <button type="button" className="link" onClick={() => setRen(true)}>Renommer</button>}</div>
-    <button type="button" className="act sky" data-testid="export" onClick={go(() => { engine.commitFloat(); openDialog('export'); })}><Download /> Exporter le pack</button>
-    <button type="button" className="act" onClick={go(async () => openFiles(await pickFiles({ accept: '.zip,.png,.nxts,.jar,image/png' })))}><Upload /> Importer un pack, des images ou un projet</button>
-    <button type="button" className="act" onClick={go(async () => openFiles(await pickFiles({ folder: true })))}><FolderInput /> Importer un dossier</button>
-    <button type="button" className="act" onClick={go(() => openDialog('resize'))}><Scaling /> Changer la résolution</button>
-    <button type="button" className="act" aria-pressed={s.grid} onClick={() => setApp({ grid: !s.grid })}><Grid3x3 /> {s.grid ? 'Masquer' : 'Afficher'} la grille de pixels</button>
-    <button type="button" className="act" onClick={go(() => showTab('props'))}><SlidersHorizontal /> Propriétés et animation</button>
-    <button type="button" className="act" onClick={go(() => showTab('history'))}><History /> Historique</button>
-    <button type="button" className="act" onClick={go(() => openDialog('help'))}><Keyboard /> Raccourcis et gestes</button>
-    <button type="button" className="act" onClick={go(() => openDialog('settings'))}><Settings /> Paramètres</button>
-    <button type="button" className="act bad" onClick={go(() => tools.clear('Calque vidé'))}><Trash2 /> Effacer le calque actif</button>
-  </Floating>;
-}
 const TABS: [PanelTab, string, typeof Layers][] = [['layers', 'Calques', Layers], ['library', 'Bibliothèque', Library], ['model', 'Modèle', Box], ['props', 'Propriétés', SlidersHorizontal], ['history', 'Historique', History]];
 function SidePanel() {
   const s = useApp(), start = useRef<{ x: number; w: number } | null>(null), dir = s.leftHanded || s.pos.side ? 1 : -1;
@@ -87,6 +71,7 @@ function BottomBar() {
     <div className="glass pill">
     <button type="button" className={`chip cmp-btn ${s.compare ? 'on' : ''}`} aria-pressed={s.compare} title="Basculer entre la texture d’origine et la vôtre (C)" data-testid="compare" onClick={() => void engine.setCompare(!s.compare)}><SquareSplitHorizontal /> {s.compare ? 'Original' : 'Comparer'}</button>
     {s.view !== '2d' && <><Seg label="Mode 3D" value={s.mode3d} onChange={(mode3d) => setApp({ mode3d })} options={[['orbit', 'Orbiter', 'Orbiter : tourner le modèle'], ['paint', 'Peindre 3D', 'Peindre sur le modèle'], ...(engine.me ? [['model', 'Modeler', 'Choisir et déplacer les éléments'] as ['model', string, string]] : [])]} />
+      <Btn tip={s.lockCam ? 'Déverrouiller la caméra' : 'Verrouiller la caméra : seuls les traits agissent'} className="sm" on={s.lockCam} onClick={() => setApp({ lockCam: !s.lockCam })}>{s.lockCam ? <Lock /> : <LockOpen />}</Btn>
       <select className="views" aria-label="Vue de la caméra" value="" onChange={(e) => { const v = e.target.value; if (v === 'persp') setApp({ ortho: !s.ortho }); else if (v.startsWith('t')) { const [dx, dy] = { tl: [-45, 0], tr: [45, 0], tu: [0, 15], td: [0, -15] }[v]!; view3d.turn(dx, dy); } else view3d.go(v as Preset); }}><option value="" disabled>Vue…</option><optgroup label="Caméra">{V.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</optgroup><optgroup label="Tourner par pas"><option value="tl">45° à gauche</option><option value="tr">45° à droite</option><option value="tu">15° vers le haut</option><option value="td">15° vers le bas</option></optgroup><option value="persp">{s.ortho ? 'Passer en perspective' : 'Passer en orthographique'}</option></select></>}
     {s.view !== '3d' && <><ToolBtn t="hand" /><ToolBtn t="zoom" /><Btn tip="Grille de pixels" className="sm" on={s.grid} onClick={() => setApp({ grid: !s.grid })}><Grid3x3 /></Btn><span className="num mini zoomv">{Math.round(view2d.scale * 100)} %</span></>}
     {s.view !== 'split' && <Btn tip="Vignette de l’autre vue" className="sm" on={s.pip} onClick={() => setApp({ pip: !s.pip })}><PictureInPicture2 /></Btn>}
@@ -124,10 +109,10 @@ function useShortcuts() {
       else if (/^[0-9]$/.test(k)) run(() => patchBrush({ opacity: k === '0' ? 1 : +k / 10 }));
       else if (k === 'c' && !e.repeat && !s.compare) run(() => void engine.setCompare(true));
       else if (k === 'f') run(() => { view2d.fit(); view3d.go('reset'); });
-      else if (k === 'tab' && (t === document.body || t.closest('.stage'))) run(() => setApp({ panelOpen: !s.panelOpen }));
+      else if (k === 'tab' && (t === document.body || t.closest('.stage'))) run(() => setApp({ hideUi: !s.hideUi }));
       else if (k === 'delete' || k === 'backspace') run(() => tools.clear());
       else if (k === 'enter' && (engine.float || engine.adj)) run(() => engine.commitFloat());
-      else if (k === 'escape') run(() => { if (engine.float) engine.cancelFloat(); else if (engine.adj) engine.setAdjust(null); else if (s.menu || s.brushOpen) setApp({ menu: null, brushOpen: false }); else engine.setSel(null); });
+      else if (k === 'escape') run(() => { if (engine.float) engine.cancelFloat(); else if (engine.adj) engine.setAdjust(null); else if (s.hideUi) setApp({ hideUi: false }); else if (s.menu || s.brushOpen) setApp({ menu: null, brushOpen: false }); else engine.setSel(null); });
     };
     const up = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'c' && useApp.getState().compare && !(e.target as HTMLElement).closest('.cmp-btn')) void engine.setCompare(false); };
     const paste = (e: ClipboardEvent) => {
@@ -159,12 +144,12 @@ export function Editor() {
   const cls = (v: '2d' | '3d') => (s.view === 'split' ? 'pane' : s.view === v ? 'pane' : pip ? 'pip glass' : 'hidden');
   // Les vues se décalent des panneaux restés à leur place ; un panneau déplacé flotte librement au-dessus.
   const dock = `${s.leftHanded ? 'lefty' : ''} ${s.panelOpen && !s.pos.side ? 'dock-r' : ''} ${s.colorOpen && !s.pos.colors ? 'dock-l' : ''}`;
-  return <div className={`editor view-${s.view} ${dock}`} style={{ '--pw': `${s.panelWidth}px` } as React.CSSProperties}>
+  return <div className={`editor view-${s.view} ${dock} ${s.hideUi ? 'bare' : ''}`} style={{ '--pw': `${s.panelWidth}px`, '--stage': s.bg } as React.CSSProperties}>
     <section className="stage" aria-label="Zone de dessin">
       <div className="views-wrap"><div className={cls('2d')} data-pane="2d"><View2D main={s.view !== '3d'} /></div><div className={cls('3d')} data-pane="3d"><View3D main={s.view !== '2d'} /></div>
         {s.compare && <div className="badge">Texture d’origine</div>}</div>
       <div className="ctx-wrap"><ContextBar /></div><BottomBar /></section>
     <TopBar /><Rail /><nav className="dock glass" aria-label="Outils"><LeftTools /><PaintTools /></nav>
-    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel />}{s.menu === 'adjust' && <AdjustPanel />}
+    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel showTab={showTab} />}<TouchMenu />{s.hideUi && <button type="button" className="glass showui" aria-label="Afficher l’interface" title="Afficher l’interface (Tab)" onClick={() => setApp({ hideUi: false })}><Minimize /></button>}{s.menu === 'adjust' && <AdjustPanel />}
   </div>;
 }

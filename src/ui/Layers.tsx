@@ -7,6 +7,7 @@ import { DIR_LABEL, DIRS } from '../core/model';
 import { engine } from '../state/engine';
 import { setApp, toast, useApp } from '../state/store';
 import { tools } from '../state/tools';
+import { Background } from './Actions';
 import { Btn, BufThumb, Rename, ResThumb, Select, Slider } from './bits';
 import { view2d } from './View2D';
 import { view3d } from './View3D';
@@ -24,6 +25,7 @@ export function LayersPanel() {
       <button type="button" className="cat" aria-expanded={!closed.has(c)} onClick={() => setClosed((s) => { const n = new Set(s); if (!n.delete(c)) n.add(c); return n; })}>{closed.has(c) ? <ChevronRight /> : <ChevronDown />}{CATEGORIES[c]}<span>{list.length}</span></button>
       {!closed.has(c) && list.map((r) => <ResourceNode key={r.key} r={r} />)}
     </section>)}
+    <Background />
     <button type="button" className="add-res" onClick={() => setApp({ tab: 'library' })}><Plus /> Ajouter depuis la bibliothèque</button>
   </div>;
 }

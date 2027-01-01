@@ -107,3 +107,71 @@ test('3D au doigt : tourner hors du bloc, peindre dessus', async ({ page }) => {
   await fire(page, 'pointerup', V3, [{ id: 11, x: c.x + 20, y: c.y + 10 }]);
   await expect.poll(() => hash(page, DIRT)).not.toBe(h);
 });
+
+test('gestes : pipette, annulation en série, menu à trois doigts, frotter, plein écran, ajustement', async ({ page }) => {
+  await ready(page);
+  const base = await hash(page, DIRT), c = await at2d(page, 8, 8), three = (dx: number, dy: number) => [0, 1, 2].map((i) => ({ id: 30 + i, x: c.x - 40 + i * 40 + dx, y: c.y + dy }));
+  // Deux traits, puis deux doigts maintenus : tout est annulé en série, sans dessin parasite.
+  await swipe(page, [2, 3], [12, 3]);
+  await swipe(page, [2, 9], [12, 9]);
+  const drawn = await hash(page, DIRT);
+  await fire(page, 'pointerdown', V2, [{ id: 20, ...c }, { id: 21, x: c.x + 40, y: c.y }]);
+  await expect.poll(() => hash(page, DIRT)).toBe(base);
+  await fire(page, 'pointerup', V2, [{ id: 20, ...c }, { id: 21, x: c.x + 40, y: c.y }]);
+  await page.evaluate(() => { nxts.engine.redo(); nxts.engine.redo(); });
+  expect(await hash(page, DIRT)).toBe(drawn);
+  // Doigt maintenu : prélève la couleur sans laisser de trace.
+  await page.evaluate(() => nxts.setApp({ primary: '#00ff00' }));
+  const r = await at2d(page, 6, 3);
+  await fire(page, 'pointerdown', V2, [{ id: 11, ...r }]);
+  await expect.poll(() => page.evaluate(() => nxts.app().primary)).toBe('#ff0000');
+  await fire(page, 'pointerup', V2, [{ id: 11, ...r }]);
+  expect(await hash(page, DIRT)).toBe(drawn);
+  // Trois doigts vers le bas : copier et coller.
+  await fire(page, 'pointerdown', V2, three(0, 0));
+  for (let i = 1; i <= 6; i++) await fire(page, 'pointermove', V2, three(0, i * 14));
+  await fire(page, 'pointerup', V2, three(0, 84));
+  const menu = page.getByRole('menu', { name: 'Copier et coller' });
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Copier', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  expect(await page.evaluate(() => !!nxts.engine.clipboard)).toBe(true);
+  // Trois doigts frottés : le calque est vidé, en une étape annulable.
+  await fire(page, 'pointerdown', V2, three(0, 0));
+  for (const dx of [20, 45, 70, 40, 10, -20, 10, 40, 70, 40, 10]) await fire(page, 'pointermove', V2, three(dx, 0));
+  await fire(page, 'pointerup', V2, three(10, 0));
+  expect(await hash(page, DIRT)).not.toBe(drawn);
+  await page.evaluate(() => nxts.engine.undo());
+  expect(await hash(page, DIRT)).toBe(drawn);
+  // Pincement rapide : la vue est réajustée.
+  await page.evaluate(() => nxts.view2d.fit());
+  const fit = await page.evaluate(() => nxts.view2d.scale);
+  await page.evaluate(([sel, x, y]) => {
+    // D'un seul tenant : la durée du geste compte.
+    const el = document.querySelector(sel as string)!, go = (kind: string, k: number) => [-1, 1].forEach((d, i) => el.dispatchEvent(new PointerEvent(kind, { pointerId: 20 + i, clientX: (x as number) + d * k, clientY: y as number, pointerType: 'touch', bubbles: true, cancelable: true })));
+    go('pointerdown', 90); for (const k of [60, 30, 15]) go('pointermove', k); go('pointerup', 15);
+  }, [V2, c.x, c.y] as const);
+  await expect.poll(() => page.evaluate(() => nxts.view2d.scale)).toBeCloseTo(fit, 2);
+  // Quatre doigts : plein écran, et le bouton pour en sortir.
+  const four = [0, 1, 2, 3].map((i) => ({ id: 50 + i, x: c.x - 45 + i * 30, y: c.y }));
+  await fire(page, 'pointerdown', V2, four);
+  await fire(page, 'pointerup', V2, four);
+  await expect(page.locator('.top')).toBeHidden();
+  await page.getByRole('button', { name: 'Afficher l’interface' }).click();
+  await expect(page.locator('.top')).toBeVisible();
+});
+
+test('stylet seul : le doigt ne dessine plus, le stylet oui', async ({ page }) => {
+  await ready(page);
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  const p = page.getByRole('dialog', { name: 'Actions' });
+  await p.getByRole('button', { name: 'Préf.' }).click();
+  await p.getByText('Peindre avec le doigt').click();
+  await p.getByRole('button', { name: 'Fermer' }).click();
+  const h = await hash(page, DIRT);
+  await swipe(page, [2, 6], [12, 6]);
+  expect(await hash(page, DIRT)).toBe(h);
+  await page.evaluate(() => nxts.view2d.fit());
+  await swipe(page, [2, 6], [12, 6], 'pen', 1);
+  expect(await px(page, DIRT, 7, 6)).toEqual(RED);
+});

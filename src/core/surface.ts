@@ -48,6 +48,8 @@ export function pick(m: Model, orig: V3, dir: V3, tex: TexLookup, prefer?: strin
   return best;
 }
 
+/** Texel d'un quad sous un point de son plan. */
+const onQuad = (q: Quad, p: V3, i: TexInfo): [number, number] | null => { const [s, t] = quadParams(q, p); if (s < 0 || t < 0 || s > 1 || t > 1) return null; const [x, y] = toTexel(q, s, t, i); return [Math.floor(x), Math.floor(y)]; };
 /** Repère d'une empreinte : position, axes de la texture et normale, en espace modèle. */
 export interface Frame { P: V3; U: V3; V: V3; N: V3; texel: number; overlay: boolean }
 export function hitFrame(h: Hit, i: TexInfo, b: Brush, pressure: number): Frame {
@@ -76,14 +78,15 @@ export const mirrorFrame = (f: Frame, axis: 0 | 2, c = 8): Frame => {
  */
 export function dab3D(stroke: Stroke, m: Model, f: Frame, tex: TexLookup, pressure: number, prefer?: string) {
   const b = stroke.brush, r = dabRadius(b, pressure), strength = dabStrength(b, pressure), R = (r + 1) * f.texel;
-  const near: Quad[] = [];
+  const near: Quad[] = [], over = new Map<Quad, Quad[]>();
   for (const q of m.quads) {
     // Une couche externe d'entité et le corps qu'elle recouvre se peignent séparément.
     if (!!q.overlay !== f.overlay || Math.abs(dot(sub(f.P, q.o), q.n)) > R) continue;
     const facing = dot(q.n, f.N);
     if (facing < -0.2 && !q.double) continue;
     const twin = near.findIndex((k) => sameSpot(k, q));
-    if (twin >= 0) { if (q.tex === prefer && near[twin].tex !== prefer) near[twin] = q; continue; }
+    // Faces superposées (côté de l'herbe et sa frange) : la texture choisie, sinon ce que l'on voit en chaque point.
+    if (twin >= 0) { const k = near[twin]; if (q.tex === prefer && k.tex !== prefer) near[twin] = q; else if (q.tex !== k.tex) over.set(k, [...(over.get(k) ?? []), q]); continue; }
     near.push(q);
   }
   for (const q of near) {
@@ -101,7 +104,9 @@ export function dab3D(stroke: Stroke, m: Model, f: Frame, tex: TexLookup, pressu
       if (Math.abs(n) * rest > f.texel * Math.max(0.6, r * 0.5)) continue;
       const u = (dot(d, f.U) + k * nu) / f.texel, v = (dot(d, f.V) + k * nv) / f.texel;
       const cov = coverage(b, u, v, r, x, y);
-      if (cov > 0) stroke.plot(q.tex, x, y, cov * strength);
+      if (cov <= 0) continue;
+      const top = over.get(q)?.findLast((o) => { const j = tex(o.tex), c = j && onQuad(o, texelToWorld(q, x + 0.5, y + 0.5, i), j); return !!c && !!j!.alpha && stroke.opaqueAtStart(o.tex, c[0], c[1], () => j!.alpha!(c[0], c[1]) > 0); });
+      if (top) { const c = onQuad(top, texelToWorld(q, x + 0.5, y + 0.5, i), tex(top.tex)!)!; stroke.plot(top.tex, c[0], c[1], cov * strength); } else stroke.plot(q.tex, x, y, cov * strength);
     }
   }
 }

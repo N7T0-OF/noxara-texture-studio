@@ -21,6 +21,8 @@ export interface ProjectRec {
   active?: { res: string; tex: string };
   /** État de bloc choisi, par ressource. */
   states: Record<string, Record<string, string>>;
+  /** Ressources dont la teinte du biome est gardée, même si une couleur n'y est pas exacte. */
+  keepTint?: string[];
   tags: Record<string, { modified: boolean; w: number; h: number }>;
   thumb?: string;
   /** Pinceaux personnels et réglages courants, pour les retrouver sur un autre appareil. */
