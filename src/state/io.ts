@@ -110,7 +110,9 @@ export async function setProjectVersion(v: VanillaIndex, moves: Move[] = []) {
   const rec = engine.rec!;
   await engine.flush();
   if (Object.keys(rec.tags).length || engine.files.size) await withBusy('Sauvegarde du projet…', () => backup(`Avant passage en ${v.label}`));
-  await db.putProject({ ...rec, version: v.id, format: v.format });
+  // Sur le projet en mémoire aussi : une sauvegarde en attente réécrirait sinon l'ancienne version à la fermeture.
+  Object.assign(rec, { version: v.id, format: v.format });
+  await db.putProject(rec);
   await engine.open(rec.id);
   if (moves.length) await withBusy('Copie vers les nouveaux emplacements…', () => engine.carry(moves));
 }

@@ -60,6 +60,8 @@ try {
     check('fenêtre d’installation du navigateur', /^CLIC Install/.test(r), r);
   } else { log('installation par DevTools', JSON.stringify(await cdp.send('PWA.install', { manifestId: url, installUrlOrBundleUrl: url }).catch((e) => e.message.split('\n')[0]))); }
   await wait(5000); shot('2-installee');
+  // Chrome confirme, puis propose de déplacer l'onglet dans la fenêtre de l'application.
+  if (win && !(await state(page)).standalone) { log('après confirmation', native('^(Open tab in app|Ouvrir l’onglet dans l’application|Open.*app.*)$')); await wait(3000); shot('2b-fenetre'); }
   const all = await Promise.all(ctx.pages().filter((p) => p.url().startsWith(url)).map(state));
   log('fenêtres', JSON.stringify(all));
   if (win) {
@@ -67,7 +69,7 @@ try {
     check('fenêtre autonome', all.some((s) => s.standalone));
     check('pas de bouton Installer dans l’application', all.filter((s) => s.standalone).every((s) => !s.buttons.includes(INSTALL) && !s.buttons.includes(DONE)));
     let links = '';
-    for (let i = 0; i < 5 && !links; i++) { links = ps(`Get-ChildItem "$env:APPDATA\\Microsoft\\Windows\\Start Menu","$env:USERPROFILE\\Desktop" -Recurse -Filter *Noxara* -ErrorAction SilentlyContinue | % FullName; Get-StartApps | ? Name -like *Noxara* | % { 'menu Démarrer : ' + $_.Name }; Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | ? DisplayName -like *Noxara* | % { 'applications installées : ' + $_.DisplayName }`); if (!links) await wait(2000); }
+    for (let i = 0; i < 5 && !links; i++) { links = ps(`Get-ChildItem "$env:APPDATA\\Microsoft\\Windows\\Start Menu","$env:USERPROFILE\\Desktop" -Recurse -Filter *Noxara* -ErrorAction SilentlyContinue | % FullName; Get-StartApps | ? Name -like *Noxara* | % { 'menu Démarrer : ' + $_.Name }; Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | ? DisplayName -like *Noxara* | % { 'applications installées : ' + $_.DisplayName }; exit 0`); if (!links) await wait(2000); }
     check('raccourci système', /Noxara/.test(links), links.replaceAll('\r\n', ' ; '));
   }
   const tab = await ctx.newPage();

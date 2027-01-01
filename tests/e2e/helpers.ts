@@ -10,7 +10,10 @@ type Pt = { x: number; y: number };
 
 const jar = Buffer.from(fakeJar());
 /** Une version suivante inventée : une texture déplacée, une autre retirée, un modèle parent supprimé. */
-const next = () => { const f = fakeFiles({ id: '1.21.9', name: '1.21.9', pack_version: { resource: 69, data: 88 } }), M = 'assets/minecraft/models/block/'; f[`${B0}short_dirt.png`] = f[`${B0}dirt.png`]; delete f[`${B0}dirt.png`]; delete f[`${B0}magma.png`]; for (const k of Object.keys(f)) if (k.endsWith('.json')) f[k] = Buffer.from(Buffer.from(f[k]).toString().replace(/"all":"(minecraft:)?block\/dirt"/, '"all":"minecraft:block/short_dirt"').replace('"bottom":"block/dirt"', '"bottom":"block/short_dirt"')); delete f[`${M}oak_fence_side.json`]; return Buffer.from(zipSync(f)); };
+const makeNext = () => { const f = fakeFiles({ id: '1.21.9', name: '1.21.9', pack_version: { resource: 69, data: 88 } }), M = 'assets/minecraft/models/block/'; f[`${B0}short_dirt.png`] = f[`${B0}dirt.png`]; delete f[`${B0}dirt.png`]; delete f[`${B0}magma.png`]; for (const k of Object.keys(f)) if (k.endsWith('.json')) f[k] = Buffer.from(Buffer.from(f[k]).toString().replace(/"all":"(minecraft:)?block\/dirt"/, '"all":"minecraft:block/short_dirt"').replace('"bottom":"block/dirt"', '"bottom":"block/short_dirt"')); delete f[`${M}oak_fence_side.json`]; return Buffer.from(zipSync(f)); };
+// Une seule archive par processus : elle contient l'heure, donc deux fabrications n'ont pas la même empreinte.
+let nextJar: Buffer | undefined;
+const next = () => (nextJar ??= Buffer.from(makeNext()));
 const B0 = 'assets/minecraft/textures/block/';
 export const B = 'assets/minecraft/textures/block/';
 export const errors = new WeakMap<Page, string[]>();
