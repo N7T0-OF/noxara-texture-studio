@@ -73,3 +73,22 @@ jobs:
     steps:
       - id: d
         uses: actions/deploy-pages@v5
+
+  # Le même parcours d'installation, depuis l'adresse publique.
+  site:
+    needs: deploy
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chrome, msedge] }
+    name: site public ${{ matrix.browser }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node scripts/check-install.mjs ${{ matrix.browser }} https://n7t0-of.github.io/noxara-texture-studio/
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'site-${{ matrix.browser }}', path: test-results/installation }
