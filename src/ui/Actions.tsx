@@ -10,6 +10,7 @@ import { tools } from '../state/tools';
 import { Dialog, Floating, Rename, Seg, Select, Slider, Toggle } from './bits';
 import { fingerPaints } from './gestures';
 import { openFiles } from './Home';
+import { InstallAct } from './Install';
 
 const fail = (e: unknown) => toast((e as Error).message || String(e), 'error');
 type Tab = 'add' | 'canvas' | 'share' | 'prefs' | 'help';
@@ -63,8 +64,8 @@ export function ActionsPanel({ showTab }: { showTab: (t: PanelTab) => void }) {
       <Toggle label="Peindre avec le doigt" hint={fingerPaints(s) ? 'Désactivez pour dessiner au stylet seulement : le doigt déplace alors la vue.' : 'Le doigt déplace la vue, seul le stylet dessine.'} on={fingerPaints(s)} onChange={(v) => setApp({ fingerDraws: v ? 'always' : 'never' })} />
       <Slider label="Pression du stylet" value={s.pressureCurve} min={0.3} max={2.5} step={0.1} fmt={(v) => (v < 0.9 ? 'Douce' : v > 1.1 ? 'Ferme' : 'Linéaire')} onChange={(pressureCurve) => setApp({ pressureCurve })} />
       <Toggle label="Vignette de l’autre vue" on={s.pip} onChange={(pip) => setApp({ pip })} />
-      {act(Keyboard, 'Personnaliser les raccourcis', () => openDialog('keys'))}{act(Hand, 'Commandes gestuelles', () => openDialog('gestures'))}{act(Settings, 'Paramètres et stockage', () => openDialog('settings'))}</>}
-    {tab === 'help' && <>{act(Keyboard, 'Raccourcis et gestes', () => openDialog('help'))}{act(HardDrive, 'Stockage et versions', () => openDialog('settings'))}<p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets restent sur cet appareil.</p></>}
+      {act(Keyboard, 'Personnaliser les raccourcis', () => openDialog('keys'))}{act(Hand, 'Commandes gestuelles', () => openDialog('gestures'))}{act(Settings, 'Paramètres et stockage', () => openDialog('settings'))}<InstallAct go={go} /></>}
+    {tab === 'help' && <><InstallAct go={go} />{act(Keyboard, 'Raccourcis et gestes', () => openDialog('help'))}{act(HardDrive, 'Stockage et versions', () => openDialog('settings'))}<p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets restent sur cet appareil.</p></>}
   </Floating>;
 }
 export function GesturesDialog() {

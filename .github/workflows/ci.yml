@@ -45,6 +45,24 @@ jobs:
         if: failure()
         with: { name: 'playwright-${{ matrix.name }}', path: playwright-report }
 
+  # Vraie installation de l'application dans Chrome et Edge, sur une machine jetable.
+  installation:
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chrome, msedge] }
+    name: installation ${{ matrix.browser }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-install.mjs ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'installation-${{ matrix.browser }}', path: test-results/installation }
+
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [build, e2e]

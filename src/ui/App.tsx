@@ -5,6 +5,7 @@ import { setApp, toast, useApp } from '../state/store';
 import { Dialogs } from './Dialogs';
 import { Editor, goHome } from './Editor';
 import { Home, openFiles } from './Home';
+import { UpdateBar } from './Install';
 
 class Guard extends Component<{ children: ReactNode }, { err: Error | null }> {
   state = { err: null as Error | null };
@@ -27,7 +28,7 @@ export function App() {
   const theme = useApp((s) => s.theme);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   useEffect(() => { if (screen === 'editor' && history.state?.nxts !== 1) history.pushState({ nxts: 1 }, ''); }, [screen]);
-  return <Guard>{screen === 'home' ? <Home /> : engine.rec ? <Editor /> : null}<Dialogs />
+  return <Guard>{screen === 'home' ? <Home /> : engine.rec ? <Editor /> : null}<Dialogs /><UpdateBar />
     {over && <div className="dropzone">Déposez un pack, des images ou un projet .nxts</div>}
     {busy && <div className="busy" role="status"><div><p>{busy.text}</p><progress max={1} value={busy.progress} /></div></div>}
     <div className="toasts" aria-live="polite">{toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}><span>{t.text}</span>{t.action && <button type="button" onClick={() => { t.action!.run(); setApp({ toasts: useApp.getState().toasts.filter((x) => x.id !== t.id) }); }}>{t.action.label}</button>}</div>)}</div>

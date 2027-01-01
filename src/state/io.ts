@@ -59,6 +59,7 @@ export async function withBusy<T>(text: string, f: () => Promise<T>): Promise<T>
 export async function installVersion(id: string): Promise<VanillaIndex> {
   const have = (await db.vanilla(id))?.index;
   if (have) return have;
+  if (!navigator.onLine) throw new Error(`Minecraft ${id} n’est pas sur cet appareil. Connectez-vous à Internet pour le télécharger.`);
   const v = (await listVersions(true)).find((k) => k.id === id);
   if (!v) throw new Error(`Version ${id} introuvable dans le manifeste officiel.`);
   return withBusy('Téléchargement depuis Mojang…', () => runJob({ kind: 'download', id, url: v.url }));

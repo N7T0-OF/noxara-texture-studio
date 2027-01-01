@@ -15,6 +15,7 @@ import { archiveVersion, backup, createProject, downloadBackup, restoreBackup, w
 import { bump, closeDialog, openDialog, setApp, toast, useApp } from '../state/store';
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
+import { AppSection, InstallDialog } from './Install';
 import { drawFlat } from './thumbs';
 import { CompareDialog, FxDialog } from './Atelier';
 import { GesturesDialog } from './Actions';
@@ -167,6 +168,7 @@ function SettingsDialog() {
   const s = useApp();
   return <Dialog title="Paramètres et stockage" wide>
     <section><h3>Interface</h3><p className="note">Les réglages de dessin et d’affichage sont dans Actions, onglet Préf.</p><div className="row wrap"><button type="button" className="btn" onClick={() => openDialog('gestures')}>Commandes gestuelles</button><button type="button" className="btn" disabled={!Object.keys(s.pos).length} onClick={() => setApp({ pos: {}, panelWidth: 300 })}>Remettre les panneaux à leur place</button></div></section>
+    <AppSection />
     <Storage />
     <p className="note">Noxara Texture Studio {__APP_VERSION__}. Vos projets ne quittent jamais cet appareil. Logiciel non officiel, sans lien avec Mojang ni Microsoft.</p>
   </Dialog>;
@@ -212,6 +214,7 @@ export function Dialogs() {
   const d = useApp((s) => s.dialog), data = useApp((s) => s.dialogData);
   switch (d) {
     case 'new': return <NewProject />;
+    case 'pwa': return <InstallDialog />;
     case 'vanilla': return <VanillaDialog />;
     case 'import': return <ImportDialog plan={data as ImportPlan} />;
     case 'export': return <ExportDialog keys={Array.isArray(data) ? (data as string[]) : null} />;

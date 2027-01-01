@@ -1,2 +1,34 @@
-{ "name": "Noxara Texture Studio", "short_name": "Noxara Studio", "lang": "fr", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#16181d", "theme_color": "#16181d",
-  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml" }, { "src": "./icon-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }] }
+{
+  "id": "/noxara-texture-studio/",
+  "name": "Noxara Texture Studio",
+  "short_name": "Noxara Studio",
+  "description": "Peignez les textures de Minecraft Java en 2D et en 3D, puis exportez un resource pack.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#16181d",
+  "theme_color": "#16181d",
+  "categories": ["graphics", "design", "games"],
+  "launch_handler": { "client_mode": "focus-existing" },
+  "protocol_handlers": [{ "protocol": "web+noxara", "url": "./?ouvrir=%s" }],
+  "related_applications": [{ "platform": "webapp", "url": "./manifest.webmanifest", "id": "https://n7t0-of.github.io/noxara-texture-studio/" }],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "./icones/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icones/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icones/icone-1024.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" },
+    { "src": "./icones/masque-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "./icones/masque-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Nouveau projet", "url": "./?action=nouveau", "icons": [{ "src": "./icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Reprendre le dernier projet", "url": "./?action=reprendre", "icons": [{ "src": "./icones/icone-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ],
+  "screenshots": [
+    { "src": "./captures/large.png", "sizes": "1366x900", "type": "image/png", "form_factor": "wide", "label": "Peinture d’un bloc en 2D et en 3D" },
+    { "src": "./captures/etroit.png", "sizes": "824x1678", "type": "image/png", "form_factor": "narrow", "label": "L’atelier sur un téléphone" }
+  ]
+}
