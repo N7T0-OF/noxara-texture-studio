@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { hexToRgb } from '../core/pixels';
-import type { Quad, V3 } from '../core/model';
-import { add, mul } from '../core/model';
+import { add, dot, elementTransform, mul, norm, sub, type Dir, type ElementJson, type Quad, type V3 } from '../core/model';
+import { DIR_AXIS, isMax, moveEl, setSide } from '../core/modeledit';
 import { pick } from '../core/surface';
 import { engine } from '../state/engine';
 import { app, setApp, toast, useApp, isStroke } from '../state/store';
+import { modeler } from '../state/modeler';
 import { tools } from '../state/tools';
 import { bindGestures } from './gestures';
 
@@ -19,8 +20,14 @@ export const view3d = {
   /** Centre d'un quad à l'écran et texel visé : sert aux tests automatisés. */
   project: (_: V3): { x: number; y: number } => ({ x: 0, y: 0 }),
   face: (_: number) => {},
+  /** Poignées de l'éditeur de modèles visibles à l'écran. */
+  handles: (): Handle[] => [],
 };
+interface Handle { id: string; x: number; y: number }
+const AXIS_COLOR = [0xff6473, 0x86e07a, 0x5ca8ff];
+const SIDES: Dir[] = ['east', 'west', 'up', 'down', 'south', 'north'];
 const RAD = Math.PI / 180;
+export const withPivot = (el: ElementJson, k: 0 | 1 | 2, v: number): ElementJson => { const origin = [...(el.rotation?.origin ?? [8, 8, 8])] as V3; origin[k] = v; return { ...el, rotation: { axis: 'y', angle: 0, ...el.rotation, origin } }; };
 
 export function View3D({ main }: { main: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -42,6 +49,96 @@ export function View3D({ main }: { main: boolean }) {
     const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false }));
     outline.renderOrder = 9999;
     scene.add(outline);
+    // Repères de l'éditeur de modèles : sol de 16 × 16, limites du bloc, lettre N côté nord.
+    const ground = new THREE.Group(), gizmo = new THREE.Group(), lines = (p: number[], color: number, opacity: number) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity })); };
+    { const p: number[] = [], e: number[] = []; for (let i = 0; i <= 16; i++) p.push(i, 0, 0, i, 0, 16, 0, 0, i, 16, 0, i); for (const a of [0, 16]) for (const b of [0, 16]) e.push(a, 0, b, a, 16, b, a, 16, 0, a, 16, 16, 0, 16, b, 16, 16, b); ground.add(lines(p, 0xffffff, 0.16), lines(e, 0xffffff, 0.14), lines([9.2, 0, -1, 9.2, 0, -3.6, 9.2, 0, -3.6, 6.8, 0, -1, 6.8, 0, -1, 6.8, 0, -3.6], 0xffffff, 0.7)); }
+    scene.add(ground, gizmo);
+    const drop = (g: THREE.Group) => { g.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); } }); g.clear(); };
+    interface Grip { id: string; axis: V3; at: V3; dir?: Dir; k: 0 | 1 | 2; obj: THREE.Object3D }
+    let grips: Grip[] = [];
+    const modeling = () => !!engine.me && app().mode3d === 'model' && mainRef.current;
+    const buildGizmo = () => {
+      drop(gizmo);
+      grips = [];
+      ground.visible = !!engine.me;
+      const me = engine.me;
+      need = true;
+      if (!me || !modeling()) return;
+      const over = (o: THREE.Object3D, n = 10000) => { o.renderOrder = n; o.traverse((c) => { const m = (c as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.depthTest = false; m.transparent = true; } }); return o; };
+      const els = me.json.elements!;
+      me.sel.forEach((i, n) => {
+        const el = els[i];
+        if (!el) return;
+        const t = elementTransform(el) ?? ((p: V3) => p), c = [0, 1, 2, 3, 4, 5, 6, 7].map((b) => t([b & 1 ? el.to[0] : el.from[0], b & 2 ? el.to[1] : el.from[1], b & 4 ? el.to[2] : el.from[2]])), p: number[] = [];
+        for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) p.push(...c[a], ...c[b]);
+        gizmo.add(over(lines(p, 0x38bdf8, n === me.sel.length - 1 ? 0.9 : 0.5), 9998));
+      });
+      const el = els[me.sel[me.sel.length - 1]];
+      if (!el) return;
+      const t = elementTransform(el) ?? ((p: V3) => p), mid = mul(add(el.from, el.to), 0.5), g = app().gizmo;
+      if (g === 'size') {
+        for (const d of SIDES) {
+          const k = DIR_AXIS[d], at: V3 = [...mid], u: V3 = [0, 0, 0];
+          at[k] = (isMax(d) ? el.to : el.from)[k]; u[k] = isMax(d) ? 1 : -1;
+          const P = t(at), axis = norm(sub(t(add(at, u)), P)), obj = over(new THREE.Mesh(new THREE.SphereGeometry(6.5, 16, 12), new THREE.MeshBasicMaterial({ color: AXIS_COLOR[k] })));
+          grips.push({ id: d, axis, at: P, dir: d, k, obj });
+          gizmo.add(obj);
+        }
+      } else {
+        const at = g === 'pivot' ? el.rotation?.origin ?? [8, 8, 8] : t(mid);
+        for (const k of [0, 1, 2] as const) {
+          const axis: V3 = [0, 0, 0];
+          axis[k] = 1;
+          const m = () => new THREE.MeshBasicMaterial({ color: AXIS_COLOR[k] }), obj = new THREE.Group(), shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 46, 8), m()), head = new THREE.Mesh(new THREE.ConeGeometry(6, 16, 16), m());
+          shaft.position.y = 31; head.position.y = 62;
+          obj.add(shaft, head);
+          obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...axis));
+          grips.push({ id: 'xyz'[k], axis, at: at as V3, k, obj: over(obj) });
+          gizmo.add(obj);
+        }
+        gizmo.add(Object.assign(over(new THREE.Mesh(new THREE.SphereGeometry(g === 'pivot' ? 6 : 4, 16, 12), new THREE.MeshBasicMaterial({ color: g === 'pivot' ? 0xffd166 : 0xffffff })), 10001), { name: 'hub' }));
+      }
+      placeGizmo();
+    };
+    /** Les poignées gardent la même taille à l'écran, quel que soit le zoom. */
+    const unit = (p: V3) => (app().ortho ? 1 / pxPerUnit() : (new THREE.Vector3(...p).distanceTo(persp.position) * 2 * Math.tan(15 * RAD)) / H);
+    const placeGizmo = () => {
+      for (const g of grips) { const k = unit(g.at); g.obj.scale.setScalar(k); g.obj.position.set(...(g.dir ? add(g.at, mul(g.axis, 9 * k)) : g.at)); }
+      const hub = gizmo.getObjectByName('hub');
+      if (hub && grips[0]) { hub.position.set(...grips[0].at); hub.scale.setScalar(unit(grips[0].at)); }
+    };
+    const onScreen = (p: V3) => { const q = new THREE.Vector3(...p).project(cam()); return { x: ((q.x + 1) / 2) * W, y: ((1 - q.y) / 2) * H }; };
+    /** Points sensibles d'une poignée : une flèche vue par la pointe disparaît au profit des deux autres. */
+    const reach = (g: Grip) => {
+      const k = unit(g.at);
+      if (g.dir) return [onScreen(add(g.at, mul(g.axis, 9 * k)))];
+      const a = onScreen(g.at), b = onScreen(add(g.at, mul(g.axis, 66 * k)));
+      return Math.hypot(a.x - b.x, a.y - b.y) < 14 ? [] : [0.35, 0.5, 0.65, 0.8, 1].map((f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }));
+    };
+    const grab = (x: number, y: number, touch: boolean): Grip | null => {
+      let best: Grip | null = null, d = touch ? 26 : 13;
+      for (const g of grips) for (const p of reach(g)) { const k = Math.hypot(p.x - x, p.y - y); if (k < d) { d = k; best = g; } }
+      return best;
+    };
+    /** Abscisse, le long de l'axe de la poignée, du point le plus proche du rayon visé. */
+    const along = (g: Grip, x: number, y: number) => {
+      const r = ray(x, y), w = sub(g.at, r.o), b = dot(g.axis, r.d), den = 1 - b * b;
+      return den < 1e-4 ? null : (b * dot(r.d, w) - dot(g.axis, w)) / den;
+    };
+    let held: { g: Grip; t0: number; last: number; apply: (v: number) => void; label: string } | null = null;
+    const hold = (g: Grip, x: number, y: number) => {
+      const t0 = along(g, x, y), el = modeler.primary();
+      if (t0 == null || !el) return;
+      const step = app().snap, snap = (v: number) => Math.round(v / step) * step, k = g.k;
+      // La valeur obtenue tombe sur la grille, pas seulement le déplacement.
+      if (g.dir) { const d = g.dir, v0 = (isMax(d) ? el.to : el.from)[k], s = isMax(d) ? 1 : -1, i = engine.me!.sel[engine.me!.sel.length - 1]; held = { g, t0, last: 0, label: 'Taille', apply: (v) => modeler.preview((m) => { m.elements![i] = setSide(m.elements![i], d, snap(v0 + s * v)); }) }; } else if (app().gizmo === 'pivot') {
+        const o = (el.rotation?.origin ?? [8, 8, 8])[k], i = engine.me!.sel[engine.me!.sel.length - 1];
+        held = { g, t0, last: 0, label: 'Pivot', apply: (v) => modeler.preview((m) => { m.elements![i] = withPivot(m.elements![i], k, snap(o + v)); }) };
+      } else {
+        const a = el.from[k];
+        held = { g, t0, last: 0, label: 'Déplacement', apply: (v) => { const d: V3 = [0, 0, 0]; d[k] = snap(a + v) - a; modeler.preview(modeler.map((e) => moveEl(e, d))); } };
+      }
+    };
 
     let W = 1, H = 1, need = true, raf = 0, yaw = 135, pitch = 30, dist = 74, target = new THREE.Vector3(8, 8, 8), home = { yaw: 135, pitch: 30, dist: 74, target: target.clone() };
     let goal: { yaw: number; pitch: number } | null = null;
@@ -142,6 +239,7 @@ export function View3D({ main }: { main: boolean }) {
       place();
     };
     const api = {
+      handles(): Handle[] { return grips.flatMap((g) => { const p = reach(g).at(-1); return p ? [{ id: g.id, ...p }] : []; }); },
       go(p: Preset) { if (p === 'reset') { dist = home.dist; target = home.target.clone(); goal = { yaw: home.yaw, pitch: home.pitch }; } else goal = { yaw: ANGLES[p][0], pitch: ANGLES[p][1] }; if (goal) goal.yaw = yaw + ((((goal.yaw - yaw) % 360) + 540) % 360) - 180; need = true; },
       turn(dx: number, dy: number) { const b = goal ?? { yaw, pitch }; goal = { yaw: b.yaw + dx, pitch: Math.max(-90, Math.min(90, b.pitch + dy)) }; need = true; },
       zoom(f: number) { dist = Math.min(600, Math.max(6, dist / f)); place(); },
@@ -167,7 +265,7 @@ export function View3D({ main }: { main: boolean }) {
       }
       if (!host.offsetParent && host.getClientRects().length === 0) return;
       for (const [p, e] of texs) if (e.stale) upload(p);
-      if (need) { need = false; gl.render(scene, cam()); }
+      if (need) { need = false; placeGizmo(); gl.render(scene, cam()); }
     };
     raf = requestAnimationFrame(loop);
 
@@ -177,7 +275,7 @@ export function View3D({ main }: { main: boolean }) {
       if (q) { const k = mul(q.n, 0.03), c = [q.o, add(q.o, q.eu), add(add(q.o, q.eu), q.ev), add(q.o, q.ev)].map((p) => new THREE.Vector3(...add(p, k))); outline.geometry.dispose(); outline.geometry = new THREE.BufferGeometry().setFromPoints(c); }
       need = true;
     };
-    let job: 'stroke' | 'tool' | null = null, clickFace: number | null = null, lastAt = { x: 0, y: 0 }, plane: Quad | null = null;
+    let additive = false, job: 'stroke' | 'tool' | null = null, clickFace: number | null = null, lastAt = { x: 0, y: 0 }, plane: Quad | null = null;
     /** Prolonge le plan de la face touchée : sélection et dégradé continuent hors de ses bords. */
     const onPlane = (sx: number, sy: number, q: Quad) => {
       const r = ray(sx, sy), den = r.d[0] * q.n[0] + r.d[1] * q.n[1] + r.d[2] * q.n[2];
@@ -191,8 +289,12 @@ export function View3D({ main }: { main: boolean }) {
         clickFace = null;
         const s = app();
         if (!mainRef.current) return false;
+        if (modeling()) { const g = grab(x, y, i.type === 'touch'); if (g) { hold(g, x, y); goal = null; return !!held; } }
         const h = hit(x, y);
         if (h) clickFace = engine.model.quads.indexOf(h.quad);
+        else if (modeling()) clickFace = -1;
+        additive = i.shift;
+        if (modeling()) return false;
         if (!h || s.mode3d === 'orbit' || s.tool === 'hand' || s.tool === 'zoom') return false;
         if (s.tool === 'transform') { toast('La transformation se fait dans la vue 2D.'); setApp({ view: 'split' }); return false; }
         engine.setTex(h.quad.tex, clickFace);
@@ -201,10 +303,11 @@ export function View3D({ main }: { main: boolean }) {
         return true;
       },
       draw(x, y, i) {
+        if (held) { const t = along(held.g, x, y), v = t == null ? null : Math.round((t - held.t0) * 1e3) / 1e3; if (v != null && v !== held.last) { held.last = v; held.apply(v); } return; }
         if (job === 'stroke') { if (x !== lastAt.x || y !== lastAt.y) { lastAt = { x, y }; tools.stroke3D(x, y, i, ray, pxPerUnit(), false); } } else if (plane) { const p = onPlane(x, y, plane); if (p) tools.move(p, i); }
       },
-      end() { if (job === 'stroke') tools.strokeEnd3D(); else tools.up(); job = null; plane = null; },
-      cancel() { tools.cancel(); job = null; plane = null; },
+      end() { if (held) { const { label } = held; held = null; modeler.commit(label); return; } if (job === 'stroke') tools.strokeEnd3D(); else tools.up(); job = null; plane = null; },
+      cancel() { if (held) { held = null; modeler.cancel(); return; } tools.cancel(); job = null; plane = null; },
       pan(dx, dy, e) {
         goal = null;
         if (Math.abs(dx) + Math.abs(dy) > 0) clickFace = null;
@@ -216,7 +319,7 @@ export function View3D({ main }: { main: boolean }) {
       tap2: () => engine.undo(),
       tap3: () => engine.redo(),
     });
-    const release = () => { if (clickFace != null && !job) { const q = engine.model.quads[clickFace]; if (q) engine.setTex(q.tex, clickFace); clickFace = null; } };
+    const release = () => { if (clickFace != null && !job && modeling()) { const q = engine.model.quads[clickFace]; clickFace = null; if (q) modeler.select(q.el!, additive, q.dir); else if (!additive) modeler.select(null); return; } if (clickFace != null && !job) { const q = engine.model.quads[clickFace]; if (q) engine.setTex(q.tex, clickFace); clickFace = null; } };
     host.addEventListener('pointerup', release);
     const wheel = (e: WheelEvent) => { e.preventDefault(); api.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012))); };
     host.addEventListener('wheel', wheel, { passive: false });
@@ -225,6 +328,7 @@ export function View3D({ main }: { main: boolean }) {
     const unsub = useApp.subscribe((s) => {
       if (s.rev.model !== prev.rev.model || s.tint !== prev.tint || s.shade !== prev.shade) rebuild();
       if (s.activeFace !== prev.activeFace || s.rev.model !== prev.rev.model) showFace();
+      if (s.rev.model !== prev.rev.model || s.mode3d !== prev.mode3d || s.gizmo !== prev.gizmo || s.view !== prev.view) buildGizmo();
       if (s.ortho !== prev.ortho || s.view !== prev.view) { place(); showFace(); }
       if (s.playing !== prev.playing) for (const e of texs.values()) e.stale = true;
       prev = s;
@@ -234,7 +338,8 @@ export function View3D({ main }: { main: boolean }) {
     el.addEventListener('webglcontextrestored', back);
     rebuild();
     place();
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); unbind(); off(); unsub(); host.removeEventListener('pointerup', release); host.removeEventListener('wheel', wheel); for (const e of texs.values()) e.t.dispose(); gl.dispose(); el.remove(); };
+    buildGizmo();
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); unbind(); off(); unsub(); host.removeEventListener('pointerup', release); host.removeEventListener('wheel', wheel); for (const e of texs.values()) e.t.dispose(); drop(ground); drop(gizmo); gl.dispose(); el.remove(); };
   }, []);
   return <div ref={ref} className="viewport-host" onDoubleClick={() => { if (!main) setApp({ view: '3d' }); }} />;
 }

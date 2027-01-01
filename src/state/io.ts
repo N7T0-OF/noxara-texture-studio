@@ -4,7 +4,8 @@ import { encodePNG, decodePNG, isPng, pngSize } from '../core/png';
 import { buildMcmeta, checkJson, checkModel, checkPath, packRoot, readMcmeta, slug, type Issue } from '../core/pack';
 import { fullRect, newBuf, uid, type Buf } from '../core/pixels';
 import { addLayer, compositeRect, type Layer, type TexDoc } from '../core/layers';
-import type { ModelJson } from '../core/model';
+import { resolveModel, type ModelJson } from '../core/model';
+import { modelIssues, parseModel } from '../core/modeledit';
 import { MANIFEST, usableVersions, type McVersion, type PackFormat, type VanillaIndex } from '../core/vanilla';
 import { safePath, text, utf8, ZipReader, ZipWriter } from '../core/zip';
 import type { Job } from '../worker/vanilla.worker';
@@ -275,7 +276,14 @@ export function planExport(mode: ExportMode): ExportPlan {
     } else if (/\.(json|mcmeta)$/.test(f.path)) {
       const src = engine.jsonText(f.path) ?? '', e = checkJson(f.path, src);
       if (e) issues.push(e);
-      else if (/\/models\//.test(f.path) && engine.vanilla) issues.push(...checkModel(f.path, JSON.parse(src) as ModelJson, engine.exists));
+      else if (/\/models\//.test(f.path)) {
+        const m = JSON.parse(src) as ModelJson, id = f.path.replace(/^assets\/([^/]+)\/models\/(.+)\.json$/, '$1:$2');
+        if (!engine.vanilla) continue;
+        issues.push(...checkModel(f.path, m, engine.exists));
+        // Un modèle importé fonctionne peut-être ainsi dans son pack : on prévient sans parler d'erreur.
+        const soft = (i: Issue): Issue => (f.kind === 'imported' && i.level === 'error' ? { ...i, level: 'warn' } : i);
+        try { issues.push(...modelIssues(f.path, parseModel(src), resolveModel(id, engine.json)?.textures ?? {}, rec.format.major, (p) => !!engine.files.get(p)?.own).map(soft)); } catch (x) { issues.push(soft({ level: 'error', path: f.path, text: (x as Error).message })); }
+      }
     }
   }
   const old = engine.jsonText('pack.mcmeta'), m = old ? readMcmeta(old) : null;

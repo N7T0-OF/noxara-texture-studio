@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import { floatCorners } from '../core/ops';
 import { engine } from '../state/engine';
 import { app, curBrush, setApp, useApp, isStroke } from '../state/store';
+import { faceUV } from '../core/modeledit';
+import type { Dir } from '../core/model';
+import { modeler } from '../state/modeler';
 import { tools, type Pt } from '../state/tools';
 import { bindGestures } from './gestures';
 import { bufCanvas } from './thumbs';
@@ -70,6 +73,28 @@ export function View2D({ main }: { main: boolean }) {
     });
     ro.observe(el);
 
+    // --- Édition des UV : la zone lue par la face choisie se déplace et s'étire sur la texture ---
+    const uvMode = () => !!engine.me && app().mode3d === 'model' && mainRef.current;
+    const uvRect = () => { const el = modeler.primary(), d = engine.me?.face, i = engine.tex && engine.frameInfo(engine.tex); return el && d && el.faces[d] && i && app().activeFace != null ? { uv: faceUV(el, d), fw: i.fw, fh: i.fh, oy: i.index * i.fh } : null; };
+    const uvGrips = () => { const r = uvRect(); return r ? ([[0, 1], [2, 1], [2, 3], [0, 3]] as const).map(([a, b]) => ({ a, b, p: toScreen((r.uv[a] / 16) * r.fw, (r.uv[b] / 16) * r.fh + r.oy) })) : []; };
+    let uvDrag: { a: number | null; b: number | null; uv: number[]; p: Pt; moved: boolean } | null = null;
+    const startUV = (sx: number, sy: number, touch: boolean): boolean => {
+      const r = uvRect(), g = uvGrips().find((k) => Math.hypot(k.p.x - sx, k.p.y - sy) < (touch ? 24 : 12)), p = toTex(sx, sy);
+      const inR = (uv: number[]) => { const u = (p.x / r!.fw) * 16, w = ((p.y - r!.oy) / r!.fh) * 16; return u >= Math.min(uv[0], uv[2]) && u <= Math.max(uv[0], uv[2]) && w >= Math.min(uv[1], uv[3]) && w <= Math.max(uv[1], uv[3]); };
+      if (r && (g || inR(r.uv))) { uvDrag = { a: g ? g.a : null, b: g ? g.b : null, uv: [...r.uv], p, moved: false }; return true; }
+      return false;
+    };
+    const dragUV = (p: Pt) => {
+      const r = uvRect(), o = uvDrag!;
+      if (!r) return;
+      // Calé sur les pixels entiers de la texture.
+      const snap = (v: number, n: number) => (Math.round((v * n) / 16) * 16) / n, du = ((p.x - o.p.x) / r.fw) * 16, dv = ((p.y - o.p.y) / r.fh) * 16, uv = [...o.uv], cl = (v: number, a = 0, b = 16) => Math.min(b, Math.max(a, v));
+      if (o.a == null) for (const [i, d, n] of [[0, du, r.fw], [1, dv, r.fh]] as const) { const lo = Math.min(uv[i], uv[i + 2]), hi = Math.max(uv[i], uv[i + 2]), k = cl(snap(lo + d, n) - lo, -lo, 16 - hi); uv[i] += k; uv[i + 2] += k; } else { uv[o.a] = cl(snap(uv[o.a] + du, r.fw)); uv[o.b!] = cl(snap(uv[o.b!] + dv, r.fh)); if (uv[0] === uv[2] || uv[1] === uv[3]) return; }
+      const i = engine.me!.sel[engine.me!.sel.length - 1], d = engine.me!.face as Dir, next = uv.map((k) => Math.round(k * 1e4) / 1e4) as [number, number, number, number];
+      o.moved = true;
+      modeler.preview((m) => { const el = m.elements![i]; el.faces[d] = { ...el.faces[d]!, uv: next }; });
+    };
+
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       const s = app();
@@ -110,6 +135,20 @@ export function View2D({ main }: { main: boolean }) {
       if (s.fullStrip && info && info.count > 1) { x.beginPath(); for (let i = 1; i < info.count; i++) { x.moveTo(0, i * info.fh); x.lineTo(r.w, i * info.fh); } x.strokeStyle = '#38bdf8'; x.lineWidth = 2 * px; x.stroke(); }
       x.translate(-r.x, -r.y);
       const face = s.activeFace != null ? engine.model.quads[s.activeFace] : null;
+      if (uvMode() && engine.me) {
+        // Les autres faces du même élément restent visibles en pâle.
+        const last = engine.me.sel[engine.me.sel.length - 1];
+        x.lineWidth = px; x.strokeStyle = 'rgba(255,255,255,.55)';
+        for (const q of engine.model.quads) if (q.el === last && q.tex === path && q !== face) { const a = tools.faceRect(q); x.strokeRect(a.x, a.y, a.w, a.h); }
+        const c = uvGrips();
+        if (c.length) {
+          x.save(); x.setTransform(d, 0, 0, d, 0, 0);
+          x.beginPath(); c.forEach((k, i) => (i ? x.lineTo(k.p.x, k.p.y) : x.moveTo(k.p.x, k.p.y))); x.closePath(); x.fillStyle = 'rgba(56,189,248,.18)'; x.fill(); x.strokeStyle = '#38bdf8'; x.lineWidth = 2; x.stroke();
+          c.forEach((k, i) => { x.beginPath(); x.arc(k.p.x, k.p.y, 6, 0, 7); x.fillStyle = i ? '#fff' : '#38bdf8'; x.fill(); x.strokeStyle = '#1d1f22'; x.lineWidth = 1.5; x.stroke(); });
+          x.restore();
+        }
+        return;
+      }
       if (face?.tex === path && full) {
         const a = tools.faceRect(face);
         if (a.w < r.w || a.h < r.h) { x.strokeStyle = '#38bdf8'; x.lineWidth = 2 * px; x.strokeRect(a.x, a.y, a.w, a.h); }
@@ -170,11 +209,14 @@ export function View2D({ main }: { main: boolean }) {
       const ox = (ex * (nw - hw * 2)) / 2, oy = (ey * (nh - hh * 2)) / 2, C = Math.cos(f.rot), S = Math.sin(f.rot);
       tools.setFloat({ sx: nw / P.w, sy: nh / P.h, cx: f.cx + ox * C - oy * S, cy: f.cy + ox * S + oy * C });
     };
+    /** Toucher une autre zone du même élément choisit sa face. */
+    const uvPick = (p: Pt) => { const me = engine.me!, last = me.sel[me.sel.length - 1], q = engine.model.quads.find((k) => { const a = tools.faceRect(k); return k.el === last && k.tex === engine.tex && p.x >= a.x && p.x <= a.x + a.w && p.y >= a.y && p.y <= a.y + a.h; }); if (q?.dir) modeler.setFace(q.dir); };
     const unbind = bindGestures(el, {
       start(sx, sy, i, e) {
         if (!mainRef.current || !engine.tex) return false;
         const t = app().tool, p = toTex(sx, sy);
         if (t === 'hand' || spaceDown) return false;
+        if (uvMode()) { const ok = startUV(sx, sy, e.pointerType === 'touch'); if (!ok) uvPick(p); return ok; }
         if (t === 'zoom') { zooming = { y: sy, x0: sx, y0: sy }; return true; }
         if (t === 'transform') {
           if (!engine.float) tools.beginTransform();
@@ -193,12 +235,13 @@ export function View2D({ main }: { main: boolean }) {
         need = true;
         const p = toTex(sx, sy);
         if (zooming) { zoomAt(zooming.x0, zooming.y0, Math.exp((zooming.y - sy) / 120)); zooming.y = sy; return; }
+        if (uvDrag) { dragUV(p); return; }
         if (drag) { dragFloat(p, i.shift); return; }
         tools.hover = i.type === 'touch' ? null : p;
         tools.move(p, i);
       },
-      end() { if (zooming && zooming.y === zooming.y0) zoomAt(zooming.x0, zooming.y0, 1.5); zooming = null; if (drag) drag = null; else tools.up(); need = true; },
-      cancel() { zooming = drag = null; tools.cancel(); need = true; },
+      end() { need = true; if (uvDrag) { const { moved } = uvDrag; uvDrag = null; if (moved) modeler.commit('UV'); return; } if (zooming && zooming.y === zooming.y0) zoomAt(zooming.x0, zooming.y0, 1.5); zooming = null; if (drag) drag = null; else tools.up(); need = true; },
+      cancel() { if (uvDrag) { uvDrag = null; modeler.cancel(); need = true; return; } zooming = drag = null; tools.cancel(); need = true; },
       pan(dx, dy) { v = { ...v, x: v.x + dx, y: v.y + dy }; need = true; },
       pinch(cx, cy, dx, dy, k, rot) { v = { ...v, x: v.x + dx, y: v.y + dy }; zoomAt(cx, cy, k, rot); },
       hover(sx, sy, inside) { tools.hover = inside ? toTex(sx, sy) : null; need = true; },

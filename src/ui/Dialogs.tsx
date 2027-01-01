@@ -12,6 +12,7 @@ import { closeDialog, setApp, toast, useApp } from '../state/store';
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
 import { drawFlat } from './thumbs';
+import { ModelJsonDialog, NewTexDialog, TexPickDialog } from './Model';
 
 const fail = (e: unknown) => toast((e as Error).message || String(e), 'error');
 
@@ -130,6 +131,9 @@ export function Dialogs() {
     case 'import': return <ImportDialog plan={data as ImportPlan} />;
     case 'export': return <ExportDialog />;
     case 'resize': return engine.doc ? <ResizeDialog /> : null;
+    case 'texpick': return engine.me ? <TexPickDialog data={data as Parameters<typeof TexPickDialog>[0]['data']} /> : null;
+    case 'newtex': return engine.me ? <NewTexDialog /> : null;
+    case 'modeljson': return engine.me ? <ModelJsonDialog /> : null;
     case 'settings': return <SettingsDialog />;
     case 'help': return <Help />;
     case 'confirm': return <Confirm {...(data as Parameters<typeof Confirm>[0])} />;

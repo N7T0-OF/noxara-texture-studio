@@ -8,6 +8,7 @@ import { decodeImage, download, pickFiles } from '../state/io';
 import { brushKey, curBrush, isStroke, patchBrush, setApp, toast, useApp, type Tool } from '../state/store';
 import { tools } from '../state/tools';
 import { utf8 } from '../core/zip';
+import { ModelBar } from './Model';
 import { Btn, Floating, Select, Seg, Slider, Toggle } from './bits';
 
 export const TOOLS: Record<Tool, [string, typeof BrushI, string]> = {
@@ -50,6 +51,7 @@ function VSlider({ label, value, text, onChange }: { label: string; value: numbe
 export function ContextBar() {
   const s = useApp(), rev = s.rev.sel, sel = engine.sel, fl = engine.float;
   void rev;
+  if (engine.me && s.mode3d === 'model') return <ModelBar />;
   const sym = <><Btn tip={s.view === '3d' ? 'Symétrie gauche-droite du modèle' : 'Symétrie verticale'} className="sm" on={s.symX} onClick={() => setApp({ symX: !s.symX })}><SquareSplitHorizontal /></Btn><Btn tip={s.view === '3d' ? 'Symétrie avant-arrière du modèle' : 'Symétrie horizontale'} className="sm" on={s.symY} onClick={() => setApp({ symY: !s.symY })}><SquareSplitVertical /></Btn></>;
   const tol = <label className="mini">Tolérance<input type="range" min={0} max={0.6} step={0.01} value={s.tolerance} onChange={(e) => setApp({ tolerance: +e.target.value })} /></label>;
   const flips = <><Btn tip="Miroir horizontal" className="sm" onClick={() => tools.flip('h')}><FlipHorizontal2 /></Btn><Btn tip="Miroir vertical" className="sm" onClick={() => tools.flip('v')}><FlipVertical2 /></Btn><Btn tip="Tourner à gauche" className="sm" onClick={() => tools.rotate90(-1)}><RotateCcw /></Btn><Btn tip="Tourner à droite" className="sm" onClick={() => tools.rotate90(1)}><RotateCw /></Btn></>;

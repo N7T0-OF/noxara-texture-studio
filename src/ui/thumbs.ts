@@ -24,14 +24,13 @@ const VIEW: V3 = norm([1, 0.816, -1]), RIGHT: V3 = norm(cross([0, 1, 0], VIEW)),
 
 /** Vignette isométrique d'un bloc ou d'une entité, dessinée en 2D : pas de contexte WebGL par ligne. */
 export async function drawThumb(c: HTMLCanvasElement, r: Resource) {
-  const paths = r.textures.slice(0, r.kind === 'block' ? 12 : 1), bufs = new Map<string, Buf>();
+  const paths = r.textures.slice(0, r.kind === 'texture' ? 1 : 12), bufs = new Map<string, Buf>();
   await Promise.all(paths.map(async (p) => { const b = await engine.preview(p); if (b) bufs.set(p, b); }));
   const first = bufs.get(paths[0]);
   if (!first) return;
-  if (r.kind === 'item') { drawFlat(c, first, paths[0]); return; }
   const m = engine.quadsFor(r, (p) => bufs.get(p) ?? engine.size(p), () => null);
   const qs = m.quads.filter((q) => bufs.has(q.tex) && (dot(q.n, VIEW) > 0.01 || q.double));
-  if (m.kind === 'flat' || !qs.length) { drawFlat(c, first, paths[0]); return; }
+  if (m.kind === 'flat' || m.kind === 'item' || !qs.length) { drawFlat(c, first, paths[0]); return; }
   const pr = (p: V3): [number, number] => [dot(p, RIGHT), -dot(p, UP)];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const q of qs) for (const [s, t] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {

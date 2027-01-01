@@ -66,10 +66,10 @@ function TexturePicker({ r }: { r: Resource }) {
     {users.length > 1 && <p className="note">Cette texture couvre {users.length} faces : les peindre les modifie ensemble.{engine.canSplit() && <button type="button" className="link" onClick={() => void engine.splitFaces()}>Rendre les faces indépendantes</button>}</p>}
   </div>;
 }
-function AsyncTex({ p }: { p: string }) {
+export function AsyncTex({ p, size = 22 }: { p: string; size?: number }) {
   const rev = useApp((s) => s.rev.docs), b = engine.display(p), [, force] = useState(0);
   if (!b) void engine.loadTexture(p).then(() => engine.display(p) && force((n) => n + 1));
-  return <BufThumb b={b} size={22} k={rev} path={p} />;
+  return <BufThumb b={b} size={size} k={rev} path={p} />;
 }
 
 function LayerStack() {

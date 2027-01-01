@@ -23,6 +23,8 @@ export interface Quad {
   /** Face avant la rotation de l'état de bloc. */
   dir: Dir | null;
   part?: string;
+  /** Rang de l'élément dans le modèle JSON. */
+  el?: number;
   /** Couche externe d'entité : on peint au travers de ses pixels vides. */
   overlay?: boolean;
   double?: boolean;
@@ -60,6 +62,25 @@ export interface ElementJson {
 }
 export interface ModelJson { parent?: string; textures?: Record<string, string | { sprite: string }>; elements?: ElementJson[]; display?: unknown; [k: string]: unknown }
 export interface Resolved { textures: Record<string, string>; elements: ElementJson[] | null; generated: boolean }
+
+/** Texture montrée à la place d'une texture introuvable, comme le damier du jeu. */
+export const MISSING = 'missingno';
+/** Rotation propre d'un élément, appliquée à un point du modèle. */
+export function elementTransform(el: ElementJson): ((p: V3) => V3) | null {
+  const R = el.rotation;
+  if (!R) return null;
+  const og = R.origin ?? [8, 8, 8];
+  const rots: [0 | 1 | 2, number][] = R.axis ? [[(['x', 'y', 'z'] as const).indexOf(R.axis) as 0 | 1 | 2, R.angle ?? 0]] : [[0, R.x ?? 0], [1, R.y ?? 0], [2, R.z ?? 0]];
+  return (p) => {
+    let t = sub(p, og);
+    for (const [a, deg] of rots) {
+      if (!deg) continue;
+      t = rotate(t, a, deg * RAD);
+      if (R.rescale) { const k = 1 / Math.max(Math.abs(Math.cos(deg * RAD)), Math.abs(Math.sin(deg * RAD))); t = t.map((c, i) => (i === a ? c : c * k)) as V3; }
+    }
+    return add(t, og);
+  };
+}
 
 /** « dirt » → « minecraft:dirt ». */
 export const fullId = (id: string) => (id.includes(':') ? id : `minecraft:${id}`);
@@ -111,13 +132,15 @@ export function defaultUV(d: Dir, [x0, y0, z0]: V3, [x1, y1, z1]: V3): [number, 
     case 'east': return [16 - z1, 16 - y1, 16 - z0, 16 - y0];
   }
 }
-export function elementQuads(els: ElementJson[], textures: Record<string, string>): Quad[] {
+/** `fallback` : texture des faces dont la référence ne mène nulle part ; sans elle, la face est omise. */
+export function elementQuads(els: ElementJson[], textures: Record<string, string>, fallback?: string): Quad[] {
   const out: Quad[] = [];
   els.forEach((el, ei) => {
+    const turn = elementTransform(el);
     for (const d of DIRS) {
       const f = el.faces?.[d];
       if (!f) continue;
-      const tex = resolveTexture(f.texture, textures);
+      const tex = resolveTexture(f.texture, textures) ?? fallback;
       if (!tex) continue;
       const [tl, u, v] = faceFrame(d, el.from, el.to);
       const uv = (f.uv ?? defaultUV(d, el.from, el.to)).map((k) => k / 16) as Quad['uv'];
@@ -125,21 +148,8 @@ export function elementQuads(els: ElementJson[], textures: Record<string, string
       const P = [tl, add(tl, v), add(add(tl, u), v), add(tl, u)];
       const r = (((f.rotation ?? 0) / 90) % 4 + 4) % 4;
       const o = P[(4 - r) % 4], pu = P[(7 - r) % 4], pv = P[(5 - r) % 4];
-      let q: Quad = { o, eu: sub(pu, o), ev: sub(pv, o), uv, tex, n: DIR_N[d], tint: f.tintindex ?? -1, shade: 1, dir: d, part: el.name ?? (els.length > 1 ? `Élément ${ei + 1}` : undefined) };
-      const R = el.rotation;
-      if (R) {
-        const og = R.origin ?? [8, 8, 8];
-        const rots: [0 | 1 | 2, number][] = R.axis ? [[(['x', 'y', 'z'] as const).indexOf(R.axis) as 0 | 1 | 2, R.angle ?? 0]] : [[0, R.x ?? 0], [1, R.y ?? 0], [2, R.z ?? 0]];
-        q = mapQuad(q, (p) => {
-          let t = sub(p, og);
-          for (const [a, deg] of rots) {
-            if (!deg) continue;
-            t = rotate(t, a, deg * RAD);
-            if (R.rescale) { const k = 1 / Math.cos(Math.abs(deg) * RAD); t = t.map((c, i) => (i === a ? c : c * k)) as V3; }
-          }
-          return add(t, og);
-        });
-      }
+      let q: Quad = { o, eu: sub(pu, o), ev: sub(pv, o), uv, tex, n: DIR_N[d], tint: f.tintindex ?? -1, shade: 1, dir: d, el: ei, part: el.name ?? (els.length > 1 ? `Élément ${ei + 1}` : undefined) };
+      if (turn) q = mapQuad(q, turn);
       q.shade = el.shade === false ? 1 : shadeOf(q.n);
       // Plan sans épaisseur (fleurs, herbes) : visible des deux côtés si la face opposée manque.
       const ax = { up: 1, down: 1, north: 2, south: 2, east: 0, west: 0 }[d];

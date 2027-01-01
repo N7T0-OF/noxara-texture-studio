@@ -2,8 +2,9 @@ import { frameAt, frameSize, parseAnim, writeAnim, type AnimMeta } from '../core
 import { entityQuads } from '../core/entity';
 import { History } from '../core/history';
 import { compositeRect, findLayer, isLocked, newDoc, type Layer, type TexDoc } from '../core/layers';
-import { blockTextures, buildLibrary, itemLayers, specialBlock, tintFor, type Resource } from '../core/library';
-import { assetPath, cubeQuads, defaultState, elementQuads, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Model, type Quad } from '../core/model';
+import { blockTextures, buildLibrary, itemElements, itemLayers, specialBlock, tintFor, type Resource } from '../core/library';
+import { assetPath, cubeQuads, defaultState, elementQuads, MISSING, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Dir, type Model, type ModelJson, type Quad } from '../core/model';
+import { textureSignature } from '../core/modeledit';
 import { clipRect, cloneBuf, fullRect, hashBuf, newBuf, readRect, writeRect, type Buf, type Rect } from '../core/pixels';
 import { decodePNG, encodePNG, pngSize } from '../core/png';
 import { adjustBuf, resizeBuf, type Adjust, type Float, type Interp } from '../core/ops';
@@ -15,6 +16,12 @@ import { db, type FileRec, type ProjectRec } from './db';
 import { app, bump, setApp, toast } from './store';
 
 interface FileMeta { size: number; w?: number; h?: number; own?: boolean }
+export interface Change { path: string; data: Uint8Array | null; own?: boolean }
+/** Modèle ouvert dans l'éditeur. `json` est ce qui s'affiche, `base` ce qui est enregistré. */
+export interface ModelEdit { id: string; path: string; base: ModelJson; json: ModelJson; sel: number[]; face: Dir | null; hidden: Set<number> }
+/** Damier rose et noir, comme dans le jeu, pour une texture introuvable. */
+const NO_TEX = newBuf(16, 16);
+for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) NO_TEX.data.set((x < 8) === (y < 8) ? [0, 0, 0, 255] : [248, 0, 248, 255], (y * 16 + x) * 4);
 export interface FloatState { path: string; layerId: string; f: Float; before: Buf; region: Rect }
 
 /**
@@ -36,6 +43,8 @@ class Engine {
   float: FloatState | null = null;
   /** Ajustement en cours d'aperçu sur un calque. */
   adj: { path: string; buf: Buf; before: Uint8ClampedArray; region: Rect; sel: Uint8Array | null; v: Adjust } | null = null;
+  me: ModelEdit | null = null;
+  onModelFiles: () => void = () => {};
   frames = new Map<string, number>();
   tick = 0;
   clipboard: Buf | null = null;
@@ -93,7 +102,8 @@ class Engine {
     if (this.rec) { this.commitFloat(); await this.flush(); }
     this.unlock?.();
     this.unlock = null;
-    this.rec = this.res = this.tex = this.sel = this.float = this.adj = this.vanilla = this.bin = null;
+    this.rec = this.res = this.tex = this.sel = this.float = this.adj = this.vanilla = this.bin = this.me = null;
+    setApp({ mode3d: 'paint' });
     for (const m of [this.docs, this.files, this.comp, this.src, this.orig, this.previews, this.pjson, this.jsonCache, this.animCache, this.saved, this.frames, this.byKey]) m.clear();
     this.dirty.clear();
     this.history.clear();
@@ -170,7 +180,7 @@ class Engine {
   /** Pixels à afficher : composition des calques, ou original en mode comparaison. */
   display(path: string): Buf | null {
     if (app().compare && this.orig.get(path)) return this.orig.get(path)!;
-    return this.comp.get(path) ?? this.src.get(path) ?? null;
+    return this.comp.get(path) ?? this.src.get(path) ?? (path === MISSING ? NO_TEX : null);
   }
   async setCompare(on: boolean) {
     if (on) await Promise.all([...new Set([...this.model.quads.map((q) => q.tex), this.tex!])].filter(Boolean).map((p) => this.loadOriginal(p)));
@@ -208,6 +218,7 @@ class Engine {
     const r = this.byKey.get(key);
     if (!r || !this.rec) return;
     this.commitFloat();
+    if (this.me && key !== this.res?.key) { this.me = null; setApp({ mode3d: 'paint' }); }
     await Promise.all(r.textures.slice(0, 64).map((p) => this.loadTexture(p)));
     if (!this.rec) return;
     this.res = r;
@@ -263,6 +274,8 @@ class Engine {
       }
       return { kind: 'block', quads: quads.length ? quads : cubeQuads(r.textures[0]) };
     }
+    const solid = r.kind === 'item' ? itemElements(r.id, this.json) : null;
+    if (solid) return { kind: 'block', quads: elementQuads(solid.elements!, solid.textures) };
     if (r.kind === 'item') return { kind: 'item', quads: itemQuads(itemLayers(r.id, this.json) ?? r.textures, (p) => {
       const b = alpha(p), i = b && frameSize(b.w, b.h, this.anim(p));
       return b && i ? { w: i.fw, h: i.fh, opaque: (x, y) => b.data[(y * b.w + x) * 4 + 3] > 25 } : null;
@@ -271,10 +284,30 @@ class Engine {
     const e = entityQuads(r.id, s.w, s.h);
     return e ? { kind: 'entity', quads: e } : { kind: 'flat', quads: flatQuads(r.id, f.fw, f.fh) };
   }
+  /** Faces du modèle en cours d'édition, sans la rotation de l'état de bloc. */
+  private editQuads(): Model {
+    const me = this.me!, t = resolveModel(me.id, (p) => (p === me.path ? me.json : this.json(p)))?.textures ?? {};
+    return { kind: 'block', quads: elementQuads(me.json.elements ?? [], t, MISSING).filter((q) => !me.hidden.has(q.el!)).map((q) => (q.tex === MISSING || this.exists(q.tex) ? q : { ...q, tex: MISSING })) };
+  }
+  /** Affiche tout de suite l'aperçu de l'éditeur. */
+  showEdit() {
+    const me = this.me;
+    if (!me) return;
+    this.model = this.editQuads();
+    const last = me.sel[me.sel.length - 1], i = me.face ? this.model.quads.findIndex((q) => q.el === last && q.dir === me.face) : -1;
+    setApp({ activeFace: i < 0 ? null : i });
+    bump('model');
+    const miss = [...new Set(this.model.quads.map((q) => q.tex))].filter((p) => p !== MISSING && !this.display(p));
+    const t = i < 0 ? null : this.model.quads[i].tex;
+    if (!miss.length) { if (t && t !== this.tex) this.setTex(t, i); return; }
+    void Promise.all(miss.map((p) => this.loadTexture(p))).then(() => { if (this.me !== me) return; miss.forEach((p) => this.emit(p, null)); if (t && t !== this.tex && this.model.quads[i]?.tex === t) this.setTex(t, i); bump('model'); });
+  }
   async buildModel() {
     if (!this.res) return;
+    if (this.me) { this.showEdit(); return; }
     let m = this.quadsFor(this.res, (p) => this.size(p), (p) => this.display(p));
     await Promise.all([...new Set(m.quads.map((q) => q.tex))].map((p) => this.loadTexture(p)));
+    if (this.me) return;
     const outer = app().outer;
     if (outer !== 'show') m = { ...m, quads: m.quads.filter((q) => !q.overlay || outer === 'paint').map((q) => ({ ...q, overlay: false })) };
     this.model = m;
@@ -389,6 +422,7 @@ class Engine {
   private after(e: ReturnType<History['undo']>, verb: string) {
     if (!e) return;
     bump('history', 'docs');
+    if (e.res && e.res !== this.res?.key) { const r = this.byKey.get(e.res); if (r) { void this.openResource(r.key); toast(`${verb} : ${e.label} — ${r.name}`); } return; }
     // L'étape annulée concerne une autre ressource : on l'affiche, sinon le changement serait invisible.
     if (e.paths.length && !e.paths.some((p) => p === this.tex || this.model.quads.some((q) => q.tex === p))) {
       const r = this.rec?.open.map((k) => this.byKey.get(k)).find((k) => k?.textures.includes(e.paths[0]));
@@ -442,24 +476,51 @@ class Engine {
   }
 
   // --- Fichiers du projet (modèles, packs importés) ---
-  async setFiles(label: string, changes: { path: string; data: Uint8Array | null }[], after?: () => void) {
+  /** Met à jour les fichiers en mémoire tout de suite, puis la base locale, dans l'ordre des appels. */
+  private storeFiles(list: Change[]) {
     const rec = this.rec!;
-    const old: typeof changes = [];
-    for (const c of changes) old.push({ path: c.path, data: (await db.file(rec.id, c.path))?.data ?? null });
-    const put = async (list: typeof changes) => {
-      const add = list.filter((c) => c.data).map((c): FileRec => { const s = pngSize(c.data!); return { project: rec.id, path: c.path, data: c.data!, w: s?.w, h: s?.h, own: true }; });
-      const del = list.filter((c) => !c.data).map((c) => c.path);
-      for (const p of del) { this.files.delete(p); this.pjson.delete(p); this.src.delete(p); }
-      add.forEach((f) => this.indexFile(f));
-      if (add.length) await db.putFiles(add);
-      if (del.length) await db.deleteFiles(rec.id, del);
+    const add = list.filter((c) => c.data).map((c): FileRec => { const s = pngSize(c.data!); return { project: rec.id, path: c.path, data: c.data!, w: s?.w, h: s?.h, own: c.own ?? true }; });
+    const del = list.filter((c) => !c.data).map((c) => c.path);
+    for (const p of del) {
+      this.files.delete(p); this.pjson.delete(p); this.src.delete(p);
+      // Une texture créée puis annulée ne doit pas laisser de trace dans la bibliothèque.
+      if (rec.tags[p] && !rec.tags[p].modified) { const { [p]: _, ...tags } = rec.tags; rec.tags = tags; }
+    }
+    add.forEach((f) => this.indexFile(f));
+    for (const c of list) this.jsonCache.delete(c.path);
+    this.saveChain = this.saveChain.then(async () => { if (add.length) await db.putFiles(add); if (del.length) await db.deleteFiles(rec.id, del); }).catch((e) => toast(`Sauvegarde impossible : ${e?.message ?? e}`, 'error'));
+    this.touchRec();
+    if (this.me && list.some((c) => c.path === this.me!.path)) this.onModelFiles();
+    return this.saveChain;
+  }
+  async setFiles(label: string, changes: Change[]) {
+    const rec = this.rec!, old: Change[] = [];
+    await this.saveChain;
+    for (const c of changes) { const f = await db.file(rec.id, c.path); old.push({ path: c.path, data: f?.data ?? null, own: f?.own }); }
+    const put = async (list: Change[]) => {
+      const t = this.tex;
+      await this.storeFiles(list);
       this.rebuildLibrary();
-      if (this.res) { const t = this.tex; await Promise.all(this.res.textures.map((p) => this.loadTexture(p))); await this.buildModel(); if (!this.model.quads.some((q) => q.tex === t) && this.model.quads[0]) this.setTex(this.model.quads[0].tex); }
+      if (this.res) { await Promise.all(this.res.textures.map((p) => this.loadTexture(p))); await this.buildModel(); if (!this.model.quads.some((q) => q.tex === t) && this.model.quads[0]) this.setTex(this.model.quads[0].tex); }
       bump('docs');
     };
-    this.history.push({ label, paths: [], bytes: changes.reduce((s, c) => s + (c.data?.length ?? 0), 0), undo: () => void put(old), redo: () => void put(changes) });
+    this.history.push({ label, paths: [], res: this.res?.key, bytes: changes.reduce((s, c) => s + (c.data?.length ?? 0), 0), undo: () => void put(old), redo: () => void put(changes) });
     await put(changes);
-    after?.();
+  }
+  /** Comme `setFiles`, mais immédiat : modèles JSON et textures toutes neuves de l'éditeur de modèles. */
+  editFiles(label: string, changes: Change[]) {
+    const old = changes.map((c): Change => { const t = this.files.has(c.path) ? this.pjson.get(c.path) : undefined; return { path: c.path, data: t === undefined ? null : utf8(t), own: this.files.get(c.path)?.own }; });
+    const sig = () => changes.map((c) => (c.path.endsWith('.json') ? (this.pjson.has(c.path) ? textureSignature(this.json(c.path) as ModelJson) : '') : String(this.files.has(c.path)))).join('|');
+    const put = (list: Change[]) => {
+      const was = sig();
+      void this.storeFiles(list);
+      if (sig() !== was) this.rebuildLibrary();
+      void this.buildModel();
+      if (list.some((c) => !c.data && c.path === this.tex) && this.model.quads[0]) this.setTex(this.model.quads[0].tex);
+      bump('docs', 'history');
+    };
+    this.history.push({ label, paths: [], res: this.res?.key, bytes: changes.reduce((s, c) => s + (c.data?.length ?? 0), 0), undo: () => put(old), redo: () => put(changes) });
+    put(changes);
   }
   canSplit(): boolean {
     if (this.res?.kind !== 'block' || specialBlock(this.res.id)) return false;

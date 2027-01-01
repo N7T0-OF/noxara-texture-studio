@@ -1,4 +1,4 @@
-export interface HistoryEntry { id: number; label: string; paths: string[]; bytes: number; time: number; undo(): void; redo(): void }
+export interface HistoryEntry { id: number; label: string; paths: string[]; bytes: number; time: number; /** ressource concernée, rouverte si l'étape est annulée depuis une autre */ res?: string; undo(): void; redo(): void }
 /** Historique linéaire borné en mémoire : les plus anciennes étapes sortent les premières. */
 export class History {
   entries: HistoryEntry[] = [];

@@ -6,7 +6,7 @@ import type { Dir } from '../core/model';
 
 export type Tool = 'brush' | 'smudge' | 'eraser' | 'select' | 'picker' | 'fill' | 'gradient' | 'move' | 'transform' | 'hand' | 'zoom';
 export type ViewMode = '2d' | '3d' | 'split';
-export type PanelTab = 'layers' | 'library' | 'props' | 'history';
+export type PanelTab = 'layers' | 'library' | 'model' | 'props' | 'history';
 export interface Toast { id: number; text: string; kind: 'info' | 'error' | 'ok'; action?: { label: string; run: () => void } }
 
 interface State {
@@ -24,7 +24,11 @@ interface State {
   compare: boolean;
   playing: boolean;
   activeFace: number | null;
-  mode3d: 'paint' | 'orbit';
+  /** « model » : la vue 3D choisit et déplace les éléments au lieu de peindre. */
+  mode3d: 'paint' | 'orbit' | 'model';
+  gizmo: 'move' | 'size' | 'pivot';
+  /** Pas des déplacements d'éléments, en seizièmes de bloc. */
+  snap: number;
   panelOpen: boolean;
   tab: PanelTab;
   brushOpen: boolean;
@@ -71,11 +75,11 @@ interface State {
   snapshots: boolean;
   set: (p: Partial<State>) => void;
 }
-const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen'] as const;
+const PERSIST = ['primary', 'secondary', 'recent', 'palette', 'brushes', 'brushId', 'eraserId', 'smudgeId', 'colorTab', 'colorOpen', 'pos', 'selShape', 'selMode', 'tolerance', 'contiguous', 'sampleAll', 'gradKind', 'gradTo', 'gradDither', 'wrapMove', 'grid', 'tint', 'shade', 'ortho', 'pip', 'fingerDraws', 'penSeen', 'pressureCurve', 'panelWidth', 'leftHanded', 'snapshots', 'view', 'panelOpen', 'snap'] as const;
 
 export const useApp = create<State>()(persist((set) => ({
   screen: 'home', rev: { docs: 0, library: 0, model: 0, sel: 0, history: 0, frame: 0 }, saving: 'saved', toasts: [], busy: null, dialog: null, dialogData: null,
-  tool: 'brush', view: '3d', compare: false, playing: false, activeFace: null, mode3d: 'paint', panelOpen: innerWidth >= 1200, tab: 'layers', brushOpen: false, colorOpen: innerWidth >= 900, menu: null,
+  tool: 'brush', view: '3d', compare: false, playing: false, activeFace: null, mode3d: 'paint', gizmo: 'move', snap: 1, panelOpen: innerWidth >= 1200, tab: 'layers', brushOpen: false, colorOpen: innerWidth >= 900, menu: null,
   primary: '#fb5591', secondary: '#38bdf8', recent: [], palette: [],
   brushes: DEFAULT_BRUSHES, brushId: 'pixel', eraserId: 'pixel', smudgeId: 'classic', colorTab: 'value', pos: {}, selShape: 'rect', selMode: 'replace', tolerance: 0.05, contiguous: true, sampleAll: true,
   gradKind: 'linear', gradTo: 'secondary', gradDither: false, wrapMove: false, symX: false, symY: false, grid: true, tile: false, fullStrip: false, tint: true, shade: true, outer: 'show', ortho: false, pip: true,

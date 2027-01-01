@@ -1,4 +1,4 @@
-import { assetPath, fullId, resolveModel, resolveTexture, stateModels, defaultState, texPath, type BlockStateJson, type JsonSource, type ModelJson } from './model';
+import { assetPath, fullId, resolveModel, resolveTexture, stateModels, defaultState, texPath, type BlockStateJson, type ElementJson, type JsonSource, type ModelJson } from './model';
 import { frName, fold } from './frnames';
 import { entityTemplate } from './entity';
 
@@ -76,9 +76,21 @@ export function itemModelRef(def: unknown): string | null {
   }
   return null;
 }
+/** Tous les modèles cités par une définition d'objet, celui par défaut en premier. */
+export function itemModels(id: string, get: JsonSource): string[] {
+  const def = get(assetPath(id, 'items')) as { model?: unknown } | null, [ns, n] = fullId(id).split(':');
+  if (!def) return [`${ns}:item/${n}`];
+  const out = new Set<string>(), first = itemModelRef(def.model);
+  if (first) out.add(first);
+  const walk = (o: unknown) => { if (!o || typeof o !== 'object') return; if (!Array.isArray(o) && typeof (o as { model?: unknown }).model === 'string') out.add((o as { model: string }).model); Object.values(o).forEach(walk); };
+  walk(def.model);
+  return [...out];
+}
+/** Éléments d'un objet en volume, dont le modèle n'est pas une simple image. */
+export function itemElements(id: string, get: JsonSource) { const ref = itemModels(id, get)[0], r = ref ? resolveModel(ref, get) : null; return r?.elements ? r : null; }
+const elementTextures = (r: { elements: ElementJson[] | null; textures: Record<string, string> }) => [...new Set((r.elements ?? []).flatMap((el) => Object.values(el.faces ?? {}).map((f) => resolveTexture(f!.texture, r.textures))))].filter((t): t is string => !!t);
 export function itemLayers(id: string, get: JsonSource): string[] | null {
-  const def = get(assetPath(id, 'items')) as { model?: unknown } | null;
-  const ref = def ? itemModelRef(def.model) : `${fullId(id).split(':')[0]}:item/${fullId(id).split(':')[1]}`;
+  const ref = itemModels(id, get)[0];
   const r = ref ? resolveModel(ref, get) : null;
   if (!r?.generated) return null;
   const out: string[] = [];
@@ -110,7 +122,7 @@ export function buildLibrary(paths: Iterable<string>, get: JsonSource, lang: Rec
   }
   for (const id of src) {
     const [ns, n] = id.split(':');
-    const t = itemLayers(id, get)?.filter((p) => texs.has(p));
+    const solid = itemElements(id, get), t = (itemLayers(id, get) ?? (solid && elementTextures(solid)))?.filter((p) => texs.has(p));
     if (!t?.length || (blocks.has(id) && t.every((p) => used.has(p)))) { t?.forEach((p) => used.add(p)); continue; }
     if (items.size === 0 && !lang[`item.${ns}.${n}`] && !lang[`block.${ns}.${n}`] && Object.keys(lang).length && ns === 'minecraft') continue;
     mk('item', id, lang[`item.${ns}.${n}`] ?? lang[`block.${ns}.${n}`] ?? pretty(n), categorize(t[0]) === 'blocks' ? 'items' : categorize(`assets/${ns}/textures/item/${n}.png`), t);
