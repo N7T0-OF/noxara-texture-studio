@@ -214,11 +214,16 @@ export function defaultState(bs: BlockStateJson): Record<string, string> {
   if (bs.multipart && 'age' in props) s.age = props.age[props.age.length - 1];
   return s;
 }
+/** Entrée du fichier d'états qui correspond à un état donné. */
+export function variantKey(bs: BlockStateJson, state: Record<string, string>): string | null {
+  const keys = Object.keys(bs.variants ?? {});
+  return keys.find((key) => !key || key.split(',').every((kv) => { const [k, v] = kv.split('='); return v === undefined || state[k] === v; })) ?? keys[0] ?? null;
+}
+/** La clé « # » de l'état choisit le tirage quand le jeu en propose plusieurs au hasard. */
 export function stateModels(bs: BlockStateJson, state: Record<string, string>): Apply[] {
   if (bs.variants) {
-    const ok = Object.keys(bs.variants).find((key) => !key || key.split(',').every((kv) => { const [k, v] = kv.split('='); return v === undefined || state[k] === v; }));
-    const v = bs.variants[ok ?? Object.keys(bs.variants)[0]];
-    return v ? [first(v)] : [];
+    const ok = variantKey(bs, state), v = ok == null ? undefined : bs.variants[ok];
+    return v ? [Array.isArray(v) ? v[Math.min(v.length - 1, +(state['#'] ?? 0))] : v] : [];
   }
   const test = (w: When): boolean => Object.entries(w).every(([k, v]) => {
     if (k === 'OR') return (v as When[]).some(test);

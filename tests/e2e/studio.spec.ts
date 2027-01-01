@@ -101,3 +101,22 @@ test('copier une face sur une autre', async ({ page }) => {
   const [top, bottom] = await page.evaluate(() => ['up', 'down'].map((d) => { const q = nxts.engine.model.quads.find((k: any) => k.dir === d), b = nxts.engine.display(q.tex), t = nxts.engine.tintOf(q.tex) ?? [1, 1, 1]; let s = 0; for (let i = 0; i < b.data.length; i++) s += i % 4 === 3 ? 0 : b.data[i] * t[i % 4]; return s / (b.w * b.h); }));
   expect(Math.abs(top - bottom)).toBeLessThan(40);
 });
+
+test('variante aléatoire : textures copiées, annulable, exportée', async ({ page }) => {
+  await draw2d(page, [3, 3], [7, 3]);
+  const V = `${B}dirt_v2.png`, h = await hash(page, DIRT);
+  await page.getByRole('tab', { name: 'Propriétés' }).click();
+  await page.getByRole('button', { name: 'Ajouter une variante aléatoire' }).click();
+  await expect.poll(() => page.evaluate(() => nxts.engine.tex)).toBe(V);
+  expect(await hash(page, V)).toBe(h);
+  await draw2d(page, [3, 9], [7, 9]);
+  await expect.poll(() => hash(page, V)).not.toBe(h);
+  expect(await hash(page, DIRT)).toBe(h);
+  await page.getByLabel('Affichée').selectOption('0');
+  await expect.poll(() => page.evaluate(() => nxts.engine.tex)).toBe(DIRT);
+  await action(page, 'Exporter le pack');
+  const z = unzip((await download(page, () => page.getByTestId('export-zip').click())).bytes), j = (p: string) => JSON.parse(new TextDecoder().decode(z[p]));
+  expect(j('assets/minecraft/models/block/dirt_v2.json')).toEqual({ parent: 'minecraft:block/dirt', textures: expect.objectContaining({ all: 'minecraft:block/dirt_v2' }) });
+  expect(j('assets/minecraft/blockstates/dirt.json').variants['']).toHaveLength(3);
+  expect(z[V]).toBeTruthy();
+});

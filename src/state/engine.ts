@@ -3,7 +3,7 @@ import { entityQuads } from '../core/entity';
 import { History } from '../core/history';
 import { compositeRect, findLayer, isLocked, newDoc, type Layer, type TexDoc } from '../core/layers';
 import { blockTextures, buildLibrary, itemElements, itemLayers, specialBlock, tintFor, type Resource } from '../core/library';
-import { assetPath, cubeQuads, defaultState, elementQuads, MISSING, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Dir, type Model, type ModelJson, type Quad } from '../core/model';
+import { assetPath, cubeQuads, defaultState, elementQuads, MISSING, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, variantKey, resolveTexture, type BlockStateJson, type Dir, type Model, type ModelJson, type Quad } from '../core/model';
 import { textureSignature } from '../core/modeledit';
 import { clipRect, cloneBuf, contentRect, fullRect, hashBuf, hexToRgb, newBuf, readRect, uid, writeRect, type Buf, type Rect } from '../core/pixels';
 import { decodePNG, encodePNG, pngSize } from '../core/png';
@@ -307,6 +307,52 @@ class Engine {
   }
   private blockState(key: string): BlockStateJson | null { const r = this.byKey.get(key); return r?.kind === 'block' && !specialBlock(r.id) ? (this.json(assetPath(r.id, 'blockstates')) as BlockStateJson) : null; }
   props(key: string) { const bs = this.blockState(key); return bs ? stateProps(bs) : {}; }
+  canVary(key: string) { return !!this.blockState(key)?.variants; }
+  /** Nombre de modèles que le jeu tire au hasard pour l'état affiché. */
+  picks(key: string): number { const bs = this.blockState(key), k = bs?.variants && variantKey(bs, this.stateOf(key)), v = k != null ? bs!.variants![k] : null; return Array.isArray(v) ? v.length : 1; }
+  /** Duplique les textures du bloc en une variante que le jeu alternera au hasard avec les autres. */
+  async addVariant() {
+    const r = this.res!, bs = this.blockState(r.key), k = bs?.variants ? variantKey(bs, this.stateOf(r.key)) : null;
+    if (!bs || k == null) { toast('Ce bloc n’a pas d’états simples : la variante aléatoire n’est pas possible.', 'error'); return; }
+    const a = stateModels(bs, this.stateOf(r.key))[0], m = resolveModel(a.model, this.json);
+    if (!m) { toast('Le modèle de ce bloc est introuvable.', 'error'); return; }
+    let n = 2;
+    const model = () => `${a.model.replace(/_v\d+$/, '')}_v${n}`;
+    while (this.exists(assetPath(model(), 'models'))) n++;
+    const textures: Record<string, string> = {}, copies = new Map<string, string>();
+    for (const key of Object.keys(m.textures)) {
+      const from = resolveTexture(`#${key}`, m.textures);
+      if (!from) continue;
+      const to = from.replace(/(_v\d+)?\.png$/, `_v${n}.png`);
+      copies.set(from, to);
+      textures[key] = to.replace(/^assets\/([^/]+)\/textures\/(.+)\.png$/, '$1:$2');
+    }
+    const json = JSON.parse(this.jsonText(assetPath(r.id, 'blockstates'))!) as BlockStateJson, v = json.variants![k];
+    json.variants![k] = [...(Array.isArray(v) ? v : [v]), { ...a, model: model() }];
+    const changes: Change[] = [{ path: assetPath(model(), 'models'), data: utf8(JSON.stringify({ parent: a.model, textures }, null, 2)) }, { path: assetPath(r.id, 'blockstates'), data: utf8(JSON.stringify(json, null, 2)) }];
+    for (const [from, to] of copies) {
+      await this.loadTexture(from);
+      const d = this.docs.get(from), base = d?.layers.find((l) => l.source)?.buf ?? this.display(from);
+      if (!base) continue;
+      changes.push({ path: to, data: encodePNG(base) });
+      const meta = writeAnim(this.jsonText(`${from}.mcmeta`), d?.anim ?? this.anim(from));
+      if (meta) changes.push({ path: `${to}.mcmeta`, data: utf8(meta) });
+      if (d?.modified) this.cloneDoc(d, to);
+    }
+    const old = this.tex!, count = (json.variants![k] as unknown[]).length;
+    await this.setFiles('Variante aléatoire', changes);
+    await this.setState('#', String(count - 1));
+    this.setTex(copies.get(old) ?? this.model.quads[0].tex);
+    this.schedule();
+    toast(`Variante ${count} créée : dessinez dessus, le jeu alternera entre les ${count}.`, 'ok');
+  }
+  private cloneDoc(d: TexDoc, to: string) {
+    const ids = new Map(d.layers.map((l) => [l.id, uid()]));
+    this.docs.set(to, { ...d, path: to, activeId: ids.get(d.activeId)!, layers: d.layers.map((l) => ({ ...l, id: ids.get(l.id)!, parent: l.parent && ids.get(l.parent)!, buf: l.buf && cloneBuf(l.buf), mask: l.mask && cloneBuf(l.mask) })) });
+    this.recomposite(to);
+    this.rec!.tags = { ...this.rec!.tags, [to]: { modified: true, w: d.w, h: d.h, at: Date.now() } };
+    this.dirty.add(to);
+  }
   async setState(k: string, v: string) {
     if (!this.res || !this.rec) return;
     this.rec.states = { ...this.rec.states, [this.res.key]: { ...this.rec.states[this.res.key], [k]: v } };
@@ -394,8 +440,9 @@ class Engine {
     return out;
   }
   private scenery(): Engine['around'] {
-    const r = this.res!, cache = new Map<string, Quad[]>();
-    return this.cells().map((at) => { const over = this.links(at), k = JSON.stringify(over); if (!cache.has(k)) cache.set(k, this.quadsFor(r, (p) => this.size(p), () => null, over).quads); return { at, quads: cache.get(k)! }; });
+    const r = this.res!, cache = new Map<string, Quad[]>(), n = this.picks(r.key);
+    // Chaque voisin tire sa variante selon sa place, toujours la même : la scène ne scintille pas.
+    return this.cells().map((at) => { const over = { ...this.links(at), ...(n > 1 && { '#': String(Math.abs(Math.imul(at[0] * 73 + at[1] * 19 + at[2] * 37 + 5, 2654435761) >> 16) % n) }) }, k = JSON.stringify(over); if (!cache.has(k)) cache.set(k, this.quadsFor(r, (p) => this.size(p), () => null, over).quads); return { at, quads: cache.get(k)! }; });
   }
   /** Teinte (0-1) que le jeu applique partout où cette texture est affichée, ou `null`. */
   tintOf(path: string | null): [number, number, number] | null {
@@ -632,7 +679,7 @@ class Engine {
   }
   /** Donne à chaque face sa propre texture, en gardant les calques déjà dessinés. */
   async splitFaces() {
-    const r = this.res!, rec = this.rec!;
+    const r = this.res!;
     const a = stateModels(this.blockState(r.key)!, this.stateOf(r.key))[0];
     const m = resolveModel(a.model, this.json), s = m && splitFaces(r.id, m);
     if (!s) return;
@@ -644,14 +691,7 @@ class Engine {
       changes.push({ path: c.to, data: encodePNG(base) });
       const meta = writeAnim(this.jsonText(`${c.from}.mcmeta`), d?.anim ?? null);
       if (meta) changes.push({ path: `${c.to}.mcmeta`, data: utf8(meta) });
-      if (d?.modified) {
-        const ids = new Map(d.layers.map((l) => [l.id, l.id + c.to.length + Math.random().toString(36).slice(2, 6)]));
-        const copy: TexDoc = { ...d, path: c.to, activeId: ids.get(d.activeId)!, layers: d.layers.map((l) => ({ ...l, id: ids.get(l.id)!, parent: l.parent && ids.get(l.parent)!, buf: l.buf && cloneBuf(l.buf), mask: l.mask && cloneBuf(l.mask) })) };
-        this.docs.set(c.to, copy);
-        this.recomposite(c.to);
-        rec.tags = { ...rec.tags, [c.to]: { modified: true, w: d.w, h: d.h } };
-        this.dirty.add(c.to);
-      }
+      if (d?.modified) this.cloneDoc(d, c.to);
     }
     await this.setFiles('Faces indépendantes', changes);
     this.setTex(this.model.quads.find((q) => q.dir === 'north')?.tex ?? this.model.quads[0].tex);
@@ -702,12 +742,7 @@ class Engine {
     for (const m of moves) {
       for (const x of ['', '.mcmeta']) { const f = await db.file(rec.id, m.from + x); if (f) recs.push({ ...f, path: m.to + x }); }
       const d = rec.tags[m.from]?.modified ? this.docs.get(m.from) ?? (await db.doc(rec.id, m.from)) : null;
-      if (!d) continue;
-      const ids = new Map(d.layers.map((l) => [l.id, uid()]));
-      this.docs.set(m.to, { ...d, path: m.to, activeId: ids.get(d.activeId)!, layers: d.layers.map((l) => ({ ...l, id: ids.get(l.id)!, parent: l.parent && ids.get(l.parent)!, buf: l.buf && cloneBuf(l.buf), mask: l.mask && cloneBuf(l.mask) })) });
-      this.recomposite(m.to);
-      rec.tags = { ...rec.tags, [m.to]: { ...rec.tags[m.from] } };
-      this.dirty.add(m.to);
+      if (d) this.cloneDoc(d, m.to);
     }
     if (recs.length) { await db.putFiles(recs); recs.forEach((f) => this.indexFile(f)); }
     this.jsonCache.clear();

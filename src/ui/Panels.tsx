@@ -19,7 +19,9 @@ export function PropsPanel() {
       {issues.map((i) => <p key={i.text} className={`issue ${i.level}`}>{i.text}</p>)}
       <div className="row"><button type="button" className="btn" onClick={() => openDialog('resize')}>Changer la résolution…</button><button type="button" className="btn" disabled={!d?.modified} onClick={() => void engine.resetDoc(p)}>Revenir à l’original</button></div>
     </section>
-    {Object.keys(props).length > 0 && <section><h3>Variante du bloc</h3>{Object.entries(props).map(([k, v]) => <Select key={k} label={k} value={state[k]} options={v.map((x) => [x, x])} onChange={(x) => void engine.setState(k, x)} />)}</section>}
+    {engine.picks(r.key) > 1 && <section><h3>Variante aléatoire</h3><Select label="Affichée" value={state['#'] ?? '0'} options={Array.from({ length: engine.picks(r.key) }, (_, i) => [String(i), `Variante ${i + 1}`])} onChange={(x) => void engine.setState('#', x)} /></section>}
+    {r.kind === 'block' && engine.canVary(r.key) && <button type="button" className="btn" onClick={() => void engine.addVariant()}>Ajouter une variante aléatoire</button>}
+    {Object.keys(props).length > 0 && <section><h3>État du bloc</h3>{Object.entries(props).map(([k, v]) => <Select key={k} label={k} value={state[k]} options={v.map((x) => [x, x])} onChange={(x) => void engine.setState(k, x)} />)}</section>}
     <AnimSection path={p} />
     {engine.model.kind !== 'flat' && <section><h3>Scène 3D</h3><Select label="Autour" value={s.scene} options={{ single: 'Bloc seul', wall: 'Mur 3 × 3', floor: 'Sol 3 × 3', cube: 'Massif 3 × 3 × 3', build: 'Petite construction' }} onChange={(scene) => setApp({ scene })} /><Select label="Lumière" value={s.light} options={{ full: 'Plein jour', shade: 'Ombre', night: 'Nuit', torch: 'Torche' }} onChange={(light) => setApp({ light })} />{s.light !== 'full' && <p className="note">La lumière ne change que l’aperçu : vos couleurs restent celles choisies.</p>}</section>}
     <section><h3>Aperçu</h3>
