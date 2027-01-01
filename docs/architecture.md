@@ -24,6 +24,8 @@ Un modèle devient une liste de `Quad` : une origine, deux arêtes 3D et un rect
 2. Le pinceau est une sphère centrée sur ce point. Les quads voisins qu'elle touche sont dépliés autour de leur arête commune : l'empreinte garde sa forme au passage d'un coin.
 3. Le trait garde un masque de couverture par texture et l'applique à une copie d'avant le trait. Repasser au même endroit ne fonce donc pas la couleur.
 
+L'estompe suit le même chemin, mais chaque empreinte dépose la couleur portée puis en ramasse une nouvelle (`Stroke.endDab`), en alpha prémultiplié pour ne pas noircir les bords transparents.
+
 Un trait sur plusieurs textures est une seule étape d'historique.
 
 ## Minecraft

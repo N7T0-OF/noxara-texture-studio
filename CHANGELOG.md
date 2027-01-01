@@ -14,6 +14,8 @@ Première version publique.
 - Calques, groupes, masques, modes de fusion, historique global.
 - Blocs, objets, textures seules et entités courantes.
 - Résolutions de 16 à 1024, 28 et personnalisées.
+- Estompe en 2D et en 3D, ajustements de calque en direct.
+- Interface flottante : barre vitrée, curseurs de taille et d'opacité, panneaux déplaçables, cinq modes de couleur.
 - Pinceaux personnalisés, empreintes image, import et export de pinceaux.
 - Animations avec lecture en direct.
 - Import de packs avec gestion des doublons, export vérifié.

@@ -13,7 +13,7 @@ test('capture du README', async ({ page }) => {
   await page.getByRole('button', { name: 'Nouveau calque' }).click();
   await setBrush(page, { size: 2 }, '#ffb454');
   await draw2d(page, [2, 11], [7, 13], [13, 10]);
-  await page.evaluate(() => nxts.engine.setSel(null));
+  await page.evaluate(() => { nxts.engine.setSel(null); nxts.setApp({ primary: '#fb5591', colorOpen: true, brushId: 'classic' }); });
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'docs/capture.png' });
 });

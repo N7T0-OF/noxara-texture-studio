@@ -121,7 +121,7 @@ export function walk3D(
     last = h;
     const i = tex(h.quad.tex)!, f = hitFrame(h, i, br, p);
     if (br.scatter) for (const ax of [f.U, f.V]) f.P = add(f.P, mul(ax, Math.round((Math.random() * 2 - 1) * br.scatter) * f.texel));
-    for (const F of [f, ...mirrors.map((ax) => mirrorFrame(f, ax))]) dab3D(stroke, m, F, tex, p, prefer);
+    [f, ...mirrors.map((ax) => mirrorFrame(f, ax))].forEach((F, slot) => { dab3D(stroke, m, F, tex, p, prefer); stroke.endDab(slot); });
     return Math.max(0.5, dabStep(br, dabRadius(br, p)) * f.texel * pxPerUnit);
   };
   while (d < dist) d += at(d);

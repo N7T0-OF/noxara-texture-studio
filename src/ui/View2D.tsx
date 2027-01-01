@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { floatCorners } from '../core/ops';
 import { engine } from '../state/engine';
-import { app, curBrush, setApp, useApp } from '../state/store';
+import { app, curBrush, setApp, useApp, isStroke } from '../state/store';
 import { tools, type Pt } from '../state/tools';
 import { bindGestures } from './gestures';
 import { bufCanvas } from './thumbs';
@@ -15,8 +15,8 @@ function checkerOf(x: CanvasRenderingContext2D) {
     const c = document.createElement('canvas');
     c.width = c.height = 16;
     const g = c.getContext('2d')!;
-    g.fillStyle = '#34373c'; g.fillRect(0, 0, 16, 16);
-    g.fillStyle = '#2b2e32'; g.fillRect(0, 0, 8, 8); g.fillRect(8, 8, 8, 8);
+    g.fillStyle = '#2b2f38'; g.fillRect(0, 0, 16, 16);
+    g.fillStyle = '#24272f'; g.fillRect(0, 0, 8, 8); g.fillRect(8, 8, 8, 8);
     checker = x.createPattern(c, 'repeat')!;
   }
   return checker;
@@ -78,17 +78,18 @@ export function View2D({ main }: { main: boolean }) {
       need = false;
       const d = el.width / W;
       x.setTransform(d, 0, 0, d, 0, 0);
-      x.fillStyle = '#1d1f22';
+      x.fillStyle = '#3b4454';
       x.fillRect(0, 0, W, H);
       const path = engine.tex, b = path && engine.display(path);
       if (!b || !path) return;
       const r = region(), key = `${path}|${r.w}x${r.h}`;
       if (key !== lastKey) { lastKey = key; fit(); }
+      if (mainRef.current && view2d.scale !== v.k) { view2d.scale = v.k; window.dispatchEvent(new Event('nxts-zoom')); }
       const info = engine.frameInfo(path), src = bufCanvas(b);
       const place = () => { x.setTransform(d, 0, 0, d, 0, 0); x.translate(v.x, v.y); x.rotate(v.rot); x.scale(v.k, v.k); x.translate(-r.w / 2, -r.h / 2); };
       place();
       x.save();
-      x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 24 * d; x.fillStyle = '#2b2e32'; x.fillRect(0, 0, r.w, r.h);
+      x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 24 * d; x.fillStyle = '#24272f'; x.fillRect(0, 0, r.w, r.h);
       x.restore();
       x.save();
       x.beginPath(); x.rect(0, 0, r.w, r.h); x.clip();
@@ -106,15 +107,15 @@ export function View2D({ main }: { main: boolean }) {
         for (let j = 1; j < r.h; j++) { x.moveTo(0, j); x.lineTo(r.w, j); }
         x.strokeStyle = 'rgba(0,0,0,.28)'; x.stroke();
       }
-      if (s.fullStrip && info && info.count > 1) { x.beginPath(); for (let i = 1; i < info.count; i++) { x.moveTo(0, i * info.fh); x.lineTo(r.w, i * info.fh); } x.strokeStyle = '#ffb454'; x.lineWidth = 2 * px; x.stroke(); }
+      if (s.fullStrip && info && info.count > 1) { x.beginPath(); for (let i = 1; i < info.count; i++) { x.moveTo(0, i * info.fh); x.lineTo(r.w, i * info.fh); } x.strokeStyle = '#38bdf8'; x.lineWidth = 2 * px; x.stroke(); }
       x.translate(-r.x, -r.y);
       const face = s.activeFace != null ? engine.model.quads[s.activeFace] : null;
       if (face?.tex === path && full) {
         const a = tools.faceRect(face);
-        if (a.w < r.w || a.h < r.h) { x.strokeStyle = '#ffb454'; x.lineWidth = 2 * px; x.strokeRect(a.x, a.y, a.w, a.h); }
+        if (a.w < r.w || a.h < r.h) { x.strokeStyle = '#38bdf8'; x.lineWidth = 2 * px; x.strokeRect(a.x, a.y, a.w, a.h); }
       }
       if ((s.symX || s.symY) && full) {
-        x.strokeStyle = '#4fc3e8'; x.lineWidth = 1.5 * px; x.setLineDash([6 * px, 4 * px]); x.beginPath();
+        x.strokeStyle = '#7dd3fc'; x.lineWidth = 1.5 * px; x.setLineDash([6 * px, 4 * px]); x.beginPath();
         if (s.symX) { x.moveTo(r.x + r.w / 2, r.y - r.h); x.lineTo(r.x + r.w / 2, r.y + 2 * r.h); }
         if (s.symY) { x.moveTo(r.x - r.w, r.y + r.h / 2); x.lineTo(r.x + 2 * r.w, r.y + r.h / 2); }
         x.stroke(); x.setLineDash([]);
@@ -131,13 +132,13 @@ export function View2D({ main }: { main: boolean }) {
       if (engine.float?.path === path && full) {
         const c = floatCorners(engine.float.f).map(([a, e]) => toScreen(a, e));
         x.setTransform(d, 0, 0, d, 0, 0);
-        x.strokeStyle = '#ffb454'; x.lineWidth = 1.5;
+        x.strokeStyle = '#38bdf8'; x.lineWidth = 1.5;
         x.beginPath(); c.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.closePath(); x.stroke();
-        for (const h of handles()) { x.beginPath(); x.arc(h.p.x, h.p.y, h.id === 'rot' ? 7 : 6, 0, 7); x.fillStyle = h.id === 'rot' ? '#ffb454' : '#fff'; x.fill(); x.strokeStyle = '#1d1f22'; x.stroke(); }
+        for (const h of handles()) { x.beginPath(); x.arc(h.p.x, h.p.y, h.id === 'rot' ? 7 : 6, 0, 7); x.fillStyle = h.id === 'rot' ? '#38bdf8' : '#fff'; x.fill(); x.strokeStyle = '#1d1f22'; x.stroke(); }
         return;
       }
       const hv = tools.hover;
-      if (hv && full && (s.tool === 'brush' || s.tool === 'eraser')) {
+      if (hv && full && isStroke(s.tool)) {
         const br = curBrush(s), R = br.size / 2;
         x.lineWidth = px;
         for (const col of ['rgba(0,0,0,.8)', 'rgba(255,255,255,.9)']) {

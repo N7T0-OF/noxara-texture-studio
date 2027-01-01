@@ -8,7 +8,7 @@ import { walk3D, type Hit } from '../core/surface';
 import { dabRadius, type Brush } from '../core/brush';
 import { engine } from './engine';
 import { imageToLayer } from './io';
-import { app, bump, curBrush, setApp, toast, useColor } from './store';
+import { app, bump, curBrush, isStroke, setApp, toast, useColor } from './store';
 
 export interface Info { pressure: number; shift: boolean; alt: boolean; type: string }
 export interface Pt { x: number; y: number }
@@ -36,19 +36,20 @@ class Tools {
   get drawing() { return !!this.stroke; }
 
   // --- Traits : communs à la 2D et à la 3D ---
-  private begin(erase: boolean): Stroke {
+  private begin(): Stroke {
+    engine.commitAdjust();
     if (app().compare) void engine.setCompare(false);
     if (app().playing) { for (const q of engine.model.quads) { const f = engine.frameInfo(q.tex); if (f && f.count > 1) engine.frames.set(q.tex, f.index); } setApp({ playing: false }); }
     this.warned = '';
     this.brush = curBrush();
     const regions = new Map<string, Rect>();
-    return (this.stroke = new Stroke(this.brush, rgba(app().primary), erase, (path) => {
+    return (this.stroke = new Stroke(this.brush, rgba(app().primary), app().tool === 'eraser', (path) => {
       if (engine.sel && engine.sel.path !== path) return null;
       const t = engine.paintTarget(path);
       if (typeof t === 'string') { this.complain(t, path); return null; }
       if (!regions.has(path)) regions.set(path, engine.region(path));
       return { path, buf: t.buf, alphaLock: t.alphaLock, isMask: t.isMask, clip: regions.get(path), sel: engine.sel?.mask };
-    }));
+    }, app().tool === 'smudge'));
   }
   private complain(why: string, path: string) {
     if (this.warned === why) return;
@@ -62,8 +63,8 @@ class Tools {
     if (!s) return;
     this.stroke = null;
     const p = s.finish();
-    engine.pushPatches(app().tool === 'eraser' ? 'Gomme' : this.brush!.name, p);
-    if (p.length) useColor(app().primary);
+    engine.pushPatches(({ eraser: 'Gomme', smudge: 'Estompe' } as Record<string, string>)[app().tool] ?? this.brush!.name, p);
+    if (p.length && app().tool === 'brush') useColor(app().primary);
   }
   cancel() {
     if (this.stroke) { for (const p of this.stroke.cancel()) engine.refresh(p, fullRect(engine.docs.get(p)!)); this.stroke = null; }
@@ -88,13 +89,14 @@ class Tools {
 
   // --- 2D ---
   down(path: string, p: Pt, i: Info, clip = engine.region(path)) {
+    engine.commitAdjust();
     this.path = path;
     this.clip = clip;
     this.start = p;
     const s = app(), tool = i.alt && (s.tool === 'brush' || s.tool === 'fill') ? 'picker' : s.tool;
     if (tool !== 'transform') engine.commitFloat();
-    if (tool === 'brush' || tool === 'eraser') {
-      const st = this.begin(tool === 'eraser'), pr = pressureOf(i), from = i.shift && this.lineFrom.get(path);
+    if (isStroke(tool)) {
+      const st = this.begin(), pr = pressureOf(i), from = i.shift && this.lineFrom.get(path);
       const mir = this.mirrors(clip);
       if (from) this.rest = walk2D(this.brush!, from.x, from.y, p.x, p.y, pr, pr, 0, (x, y, k) => st.dab2D(path, x, y, k, mir));
       st.dab2D(path, p.x, p.y, pr, mir);
@@ -154,7 +156,7 @@ class Tools {
   // --- 3D : mêmes outils ; seul le trait de pinceau suit la surface ---
   strokeBegin3D(h: Hit, i: Info, x: number, y: number) {
     this.path = h.quad.tex;
-    this.begin(app().tool === 'eraser');
+    this.begin();
     this.last = this.raw = { x, y, p: pressureOf(i) };
   }
   stroke3D(x: number, y: number, i: Info, ray: (x: number, y: number) => { o: V3; d: V3 }, pxPerUnit: number, first: boolean) {
@@ -238,7 +240,7 @@ class Tools {
     const r = rectSel(b.w, b.h, engine.region(engine.tex!));
     engine.setSel(engine.sel ? combineSel(null, invertSel(engine.sel.mask).map((v, i) => v & r[i]), 'replace') : r);
   }
-  private activeBuf() { const t = engine.tex ? engine.paintTarget(engine.tex) : 'Aucune texture.'; if (typeof t === 'string') { toast(t); return null; } return t; }
+  private activeBuf() { engine.commitAdjust(); const t = engine.tex ? engine.paintTarget(engine.tex) : 'Aucune texture.'; if (typeof t === 'string') { toast(t); return null; } return t; }
   clear(label = 'Effacement') {
     const t = this.activeBuf();
     if (!t) return;
@@ -276,6 +278,7 @@ class Tools {
 
   // --- Transformation ---
   beginTransform() {
+    engine.commitAdjust();
     if (engine.float || !engine.tex) return;
     const t = engine.paintTarget(engine.tex);
     if (typeof t === 'string') { this.warned = ''; this.complain(t, engine.tex); return; }

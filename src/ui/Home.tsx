@@ -32,8 +32,8 @@ export function Home() {
   const busy = useApp((s) => s.busy);
   useEffect(load, [busy]);
   return <main className="home">
-    <header><Logo size={34} /><h1>Noxara Texture Studio</h1><span className="grow" /><Btn tip="Paramètres" onClick={() => openDialog('settings')}><Settings /></Btn></header>
-    <div className="home-acts"><button type="button" className="btn pri" onClick={() => openDialog('new')} data-testid="new-project"><Plus /> Nouveau projet</button><button type="button" className="btn" onClick={async () => openFiles(await pickFiles({ accept: '.nxts,.zip' }))}><FolderOpen /> Ouvrir un .nxts ou un pack .zip</button><button type="button" className="btn" onClick={async () => openFiles(await pickFiles({ folder: true }))}>Ouvrir un dossier</button></div>
+    <header><Logo size={34} /><h1>Galerie<small>Noxara Texture Studio</small></h1><span className="grow" /><button type="button" className="btn pri" onClick={() => openDialog('new')} data-testid="new-project"><Plus /> Nouveau</button><Btn tip="Paramètres" onClick={() => openDialog('settings')}><Settings /></Btn></header>
+    <div className="home-acts"><button type="button" className="btn" onClick={async () => openFiles(await pickFiles({ accept: '.nxts,.zip' }))}><FolderOpen /> Ouvrir un .nxts ou un pack .zip</button><button type="button" className="btn" onClick={async () => openFiles(await pickFiles({ folder: true }))}>Ouvrir un dossier</button></div>
     {list?.length === 0 && <section className="welcome"><h2>Peignez Minecraft, bloc par bloc</h2><p>Choisissez une version, ouvrez un bloc, dessinez sur son cube ou à plat, puis exportez un pack prêt à installer. Tout reste sur cet appareil, sans compte.</p></section>}
     <div className="grid">{list?.map((p) => <Card key={p.id} p={p} reload={load} />)}</div>
     <footer>Logiciel libre, non officiel et non approuvé par Mojang ou Microsoft.</footer>

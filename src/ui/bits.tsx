@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { closeDialog } from '../state/store';
+import { closeDialog, setApp, useApp } from '../state/store';
 import type { Buf } from '../core/pixels';
 import type { Resource } from '../core/library';
 import { drawFlat, drawThumb } from './thumbs';
@@ -21,6 +21,16 @@ export function Select<T extends string>({ label, value, options, onChange }: { 
 }
 export function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, ReactNode, string?][]; onChange: (v: T) => void; label: string }) {
   return <div className="seg" role="group" aria-label={label}>{options.map(([k, v, tip]) => <button key={k} type="button" title={tip} aria-label={tip} aria-pressed={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{v}</button>)}</div>;
+}
+/** Panneau vitré, déplaçable par son en-tête. Sur téléphone, le CSS le transforme en feuille. */
+export function Floating({ id, title, className = '', head, onClose, children, style, role = 'dialog', edge }: { id: string; title: string; className?: string; head?: ReactNode; onClose: () => void; children: ReactNode; style?: React.CSSProperties; role?: string; edge?: ReactNode }) {
+  const ref = useRef<HTMLElement>(null), grab = useRef<{ x: number; y: number } | null>(null), p = useApp((s) => s.pos[id]);
+  const move = (x: number, y: number) => setApp({ pos: { ...useApp.getState().pos, [id]: { x: Math.round(Math.min(innerWidth - 90, Math.max(0, x))), y: Math.round(Math.min(innerHeight - 60, Math.max(0, y))) } } });
+  return <section ref={ref} className={`glass float ${className} ${p ? 'moved' : ''}`} role={role} aria-label={title} style={{ ...style, ...(p && { left: `min(${p.x}px, 100vw - 90px)`, top: `min(${p.y}px, 100vh - 60px)` }) }}>{edge}
+    <header onPointerDown={(e) => { if ((e.target as HTMLElement).closest('button,input')) return; const r = ref.current!.getBoundingClientRect(); e.currentTarget.setPointerCapture(e.pointerId); grab.current = { x: e.clientX - r.left, y: e.clientY - r.top }; }}
+      onPointerMove={(e) => { if (grab.current) move(e.clientX - grab.current.x, e.clientY - grab.current.y); }} onPointerUp={() => { grab.current = null; }} onPointerCancel={() => { grab.current = null; }}>
+      <h2>{title}</h2>{head}<Btn tip="Fermer" className="x" onClick={onClose}><X /></Btn></header>
+    {children}</section>;
 }
 export function Dialog({ title, children, footer, wide, onClose = closeDialog }: { title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; onClose?: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -47,4 +57,4 @@ export function Rename({ value, onDone, editing, setEditing }: { value: string; 
   const end = (ok: boolean) => { setEditing(false); if (ok && t.trim() && t !== value) onDone(t.trim()); };
   return <input className="name" aria-label="Nom" autoFocus value={t} onChange={(e) => set(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => end(true)} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); }} />;
 }
-export const Logo = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden><path fill="#ffb454" d="M8 1h2v1h2v1h2v1h-2v1h-2v1H8v1H6V6H4V5H2V4h2V3h2V2h2z" /><path fill="#c9692c" d="M2 5h2v1h2v1h2v8H6v-1H4v-1H2z" /><path fill="#6f3a24" d="M14 5v8h-2v1h-2v1H8V7h2V6h2V5z" /><path fill="#ffe2b0" d="M7 3h2v1H7zM3 7h1v2H3zM5 10h1v2H5z" /><path fill="#1d1f22" d="M10 9h1v1h-1zM12 8h1v1h-1zM11 10h1v1h-1zM12 9v1h-1V9z" /></svg>;
+export const Logo = ({ size = 28 }: { size?: number }) => <svg width={size} height={size} style={{ width: size, height: size }} viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden><path fill="#ffb454" d="M8 1h2v1h2v1h2v1h-2v1h-2v1H8v1H6V6H4V5H2V4h2V3h2V2h2z" /><path fill="#c9692c" d="M2 5h2v1h2v1h2v8H6v-1H4v-1H2z" /><path fill="#6f3a24" d="M14 5v8h-2v1h-2v1H8V7h2V6h2V5z" /><path fill="#ffe2b0" d="M7 3h2v1H7zM3 7h1v2H3zM5 10h1v2H5z" /><path fill="#1d1f22" d="M10 9h1v1h-1zM12 8h1v1h-1zM11 10h1v1h-1zM12 9v1h-1V9z" /></svg>;

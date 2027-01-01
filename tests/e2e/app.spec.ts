@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { decodePNG } from '../../src/core/png';
 import { fakePack, tex } from '../fixture';
-import { at2d, at3d, B, download, drag, draw2d, hash, newProject, noErrors, openRes, pick, px, saved, setBrush, start, unzip } from './helpers';
+import { action, at2d, at3d, B, download, drag, draw2d, hash, newProject, noErrors, openRes, pick, px, saved, setBrush, start, unzip } from './helpers';
 
 declare const nxts: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DIRT = `${B}dirt.png`, STONE = `${B}stone.png`, RED = [255, 0, 0, 255];
@@ -31,7 +33,7 @@ test('projets : renommer, dupliquer, rouvrir après rechargement, supprimer', as
   await expect(page.getByTestId('layer').first()).toBeVisible();
   await expect.poll(() => hash(page, DIRT)).toBe(h);
   await expect(page.getByTestId('layer')).toHaveCount(2);
-  await page.getByRole('button', { name: 'Retour aux projets' }).click();
+  await page.getByRole('button', { name: 'Galerie' }).click();
 
   const card = page.getByTestId('project').filter({ hasText: 'Alpha' });
   await expect(card.locator('img')).toBeVisible();
@@ -54,7 +56,7 @@ test('projets : renommer, dupliquer, rouvrir après rechargement, supprimer', as
   await page.getByRole('button', { name: 'Ouvrir Alpha' }).click();
   await expect(page.getByTestId('layer').first()).toBeVisible();
   await expect.poll(() => hash(page, DIRT)).toBe(h);
-  await page.getByRole('button', { name: 'Retour aux projets' }).click();
+  await page.getByRole('button', { name: 'Galerie' }).click();
   await page.getByTestId('project').filter({ hasText: 'Alpha' }).getByRole('button', { name: 'Actions' }).click();
   await page.locator('.menu').getByRole('button', { name: 'Supprimer' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click();
@@ -211,7 +213,7 @@ test('import : un doublon n’est jamais écrasé sans choix, comparaison, calqu
   await setBrush(page, { size: 2 });
   await draw2d(page, [4, 4], [8, 4]);
   const mine = await hash(page, STONE), pack = { name: 'pack.zip', buffer: Buffer.from(fakePack()) };
-  const imp = () => pick(page, () => page.getByRole('button', { name: 'Importer un pack, des images ou un projet' }).click(), pack);
+  const imp = () => pick(page, () => action(page, 'Importer un pack'), pack);
   await imp();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('Pack de test');
@@ -246,7 +248,7 @@ test('export : pack valide, sans texture Vanilla intacte, et projet .nxts fidèl
   await setBrush(page, { size: 2 });
   await draw2d(page, [4, 4], [8, 4]);
   const h = await hash(page, DIRT);
-  await page.getByTestId('export').click();
+  await action(page, 'Exporter le pack');
   await page.getByLabel('Description en jeu').fill('Éclatant');
   const zip = await download(page, () => page.getByTestId('export-zip').click());
   expect(zip.name).toMatch(/\.zip$/);
@@ -258,9 +260,9 @@ test('export : pack valide, sans texture Vanilla intacte, et projet .nxts fidèl
   expect([img.w, img.h]).toEqual([16, 16]);
   expect([...img.data.slice((4 * 16 + 6) * 4, (4 * 16 + 6) * 4 + 4)]).toEqual(RED);
   // Projet modifiable : aller-retour complet, calques compris.
-  await page.getByTestId('export').click();
+  await action(page, 'Exporter le pack');
   const nx = await download(page, () => page.getByRole('button', { name: 'Projet modifiable (.nxts)' }).click());
-  await page.getByRole('button', { name: 'Retour aux projets' }).click();
+  await page.getByRole('button', { name: 'Galerie' }).click();
   await pick(page, () => page.getByRole('button', { name: 'Ouvrir un .nxts ou un pack .zip' }).click(), { name: 'x.nxts', buffer: nx.bytes });
   await expect(page.getByTestId('layer')).toHaveCount(2);
   await expect.poll(() => hash(page, DIRT)).toBe(h);
@@ -268,11 +270,11 @@ test('export : pack valide, sans texture Vanilla intacte, et projet .nxts fidèl
 
 test('ouvre un resource pack existant et le réexporte à l’identique', async ({ page }) => {
   await newProject(page);
-  await page.getByRole('button', { name: 'Retour aux projets' }).click();
+  await page.getByRole('button', { name: 'Galerie' }).click();
   await pick(page, () => page.getByRole('button', { name: 'Ouvrir un .nxts ou un pack .zip' }).click(), { name: 'Joli.zip', buffer: Buffer.from(fakePack()) });
   await page.getByRole('dialog').getByRole('button', { name: /^Importer \d/ }).click();
   await expect(page.locator('.toast.ok')).toBeVisible();
-  await page.getByTestId('export').click();
+  await action(page, 'Exporter le pack');
   await expect(page.getByRole('button', { name: 'Pack complet' })).toHaveAttribute('aria-pressed', 'true');
   const f = unzip((await download(page, () => page.getByTestId('export-zip').click())).bytes), src = unzip(fakePack());
   for (const k of ['assets/minecraft/optifine/cit/a.properties', 'assets/minecraft/sounds/x.ogg', STONE]) expect(Buffer.compare(Buffer.from(f[k]), Buffer.from(src[`MonPack/${k}`]))).toBe(0);
@@ -311,7 +313,7 @@ test('animation : images, lecture et export du .mcmeta', async ({ page }) => {
   const a = await page.evaluate((p) => nxts.engine.frameInfo(p).index, M);
   await expect.poll(() => page.evaluate((p) => nxts.engine.frameInfo(p).index, M)).not.toBe(a);
   await page.locator('.props').getByRole('button', { name: 'Pause' }).click();
-  await page.getByTestId('export').click();
+  await action(page, 'Exporter le pack');
   const f = unzip((await download(page, () => page.getByTestId('export-zip').click())).bytes);
   expect(decodePNG(f[M]).h).toBe(64);
   expect(JSON.parse(new TextDecoder().decode(f[`${M}.mcmeta`])).animation).toMatchObject({ frametime: 7, interpolate: true });
@@ -337,13 +339,16 @@ test('pinceaux : réglage, copie, export et réimport, empreinte image', async (
   await newProject(page);
   await openRes(page, 'terre', 'minecraft:dirt');
   await page.locator('.ctx .chip').first().click();
-  const pop = page.getByRole('dialog', { name: 'Pinceaux' }), n = await pop.locator('.blist button').count();
+  const pop = page.locator('.brushpop'), mine = async () => { await pop.getByRole('button', { name: 'Mes pinceaux', exact: true }).click(); return pop.locator('.blist button'); };
+  await expect(pop.locator('.blist button').first()).toBeVisible();
   await pop.getByRole('button', { name: /Créer un pinceau/ }).click();
-  await expect(pop.locator('.blist button')).toHaveCount(n + 1);
   await pop.getByLabel('Nom du pinceau').fill('Mousse');
+  await pop.getByLabel('Taille', { exact: true }).fill('3');
+  await pop.getByRole('button', { name: 'Retour à la bibliothèque' }).click();
+  await expect(await mine()).toHaveCount(1);
   const f = await download(page, () => pop.getByRole('button', { name: 'Exporter mes pinceaux' }).click());
   await pick(page, () => pop.getByRole('button', { name: 'Importer des pinceaux ou une image comme empreinte' }).click(), { name: f.name, buffer: f.bytes }, { name: 'tampon.png', buffer: Buffer.from(tex(8, 8, (x, y) => [0, 0, 0, (x + y) % 2 ? 255 : 0])) });
-  await expect(pop.locator('.blist button')).toHaveCount(n + 3);
+  await expect(await mine()).toHaveCount(3);
   await expect(pop.locator('.blist button', { hasText: 'Mousse' })).toHaveCount(2);
   await pop.getByRole('button', { name: 'Fermer' }).click();
   const h = await hash(page, DIRT);
@@ -383,4 +388,139 @@ test('hors ligne : l’application se rouvre sans réseau', async ({ browser, br
   await page.reload();
   await expect(page.getByTestId('new-project')).toBeVisible();
   await ctx.close();
+});
+
+test('transformation, dégradé et symétrie', async ({ page }) => {
+  await newProject(page);
+  await openRes(page, 'terre', 'minecraft:dirt');
+  await setBrush(page, { size: 1 });
+  await page.getByRole('button', { name: 'Symétrie verticale' }).click();
+  await draw2d(page, [2, 3], [4, 3]);
+  await page.getByRole('button', { name: 'Symétrie verticale' }).click();
+  for (const x of [2, 3, 4, 11, 12, 13]) expect(await px(page, DIRT, x, 3)).toEqual(RED);
+  // Sélectionner la barre de gauche, la saisir, la glisser plus bas, puis appliquer.
+  await page.keyboard.press('m');
+  await draw2d(page, [2, 3], [4, 3]);
+  await page.keyboard.press('t');
+  if (await page.getByRole('button', { name: 'Saisir le calque' }).count()) await page.getByRole('button', { name: 'Saisir le calque' }).click();
+  await expect(page.getByRole('button', { name: 'Appliquer' })).toBeVisible();
+  await draw2d(page, [3, 3], [3, 9]);
+  await page.getByRole('button', { name: 'Appliquer' }).click();
+  await expect.poll(() => px(page, DIRT, 3, 9)).toEqual(RED);
+  expect(await px(page, DIRT, 3, 3)).not.toEqual(RED);
+  expect(await px(page, DIRT, 12, 3)).toEqual(RED);
+  await page.keyboard.press('Control+z');
+  expect(await px(page, DIRT, 3, 3)).toEqual(RED);
+  await page.keyboard.press('Control+d');
+  // Dégradé du rouge au bleu sur toute la largeur.
+  await page.evaluate(() => nxts.setApp({ secondary: '#0000ff' }));
+  await page.keyboard.press('d');
+  await draw2d(page, [0, 8], [15, 8]);
+  await expect.poll(async () => (await px(page, DIRT, 1, 8))[0]).toBeGreaterThan(200);
+  expect((await px(page, DIRT, 14, 8))[2]).toBeGreaterThan(200);
+});
+
+test('glisser-déposer un pack, importer un dossier, détacher le panneau', async ({ page }, info) => {
+  await newProject(page);
+  await openRes(page, 'terre', 'minecraft:dirt');
+  const data = Buffer.from(fakePack()).toString('base64');
+  await page.evaluate((b64) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'glisse.zip'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, data);
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('glisse.zip');
+  await dlg.getByRole('button', { name: /^Importer \d/ }).click();
+  await expect.poll(() => page.evaluate((p) => nxts.engine.files.has(p), STONE)).toBe(true);
+  // Un vrai dossier sur le disque.
+  const dir = info.outputPath('dossier'), sub = join(dir, 'assets/minecraft/textures/block');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, 'dossier.png'), tex(16, 16, () => [1, 2, 3, 255]));
+  writeFileSync(join(dir, 'pack.mcmeta'), JSON.stringify({ pack: { pack_format: 34, description: 'D' } }));
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), action(page, 'Importer un dossier')]);
+  await fc.setFiles(dir);
+  await dlg.getByRole('button', { name: /^Importer \d/ }).click();
+  await expect.poll(() => page.evaluate((p) => nxts.engine.files.has(p), `${B}dossier.png`)).toBe(true);
+  await openRes(page, 'dossier', 'block/dossier');
+  expect(await px(page, `${B}dossier.png`, 3, 3)).toEqual([1, 2, 3, 255]);
+  // Panneau flottant déplacé par son en-tête, puis masqué et rouvert.
+  const side = page.locator('.side'), a = (await side.boundingBox())!;
+  await drag(page, [{ x: a.x + 30, y: a.y + 14 }, { x: a.x - 170, y: a.y + 64 }]);
+  const b = (await side.boundingBox())!;
+  expect(Math.round(a.x - b.x)).toBe(200);
+  expect(Math.round(b.y - a.y)).toBe(50);
+  await side.getByRole('button', { name: 'Fermer' }).click();
+  await expect(side).toHaveCount(0);
+  await page.getByRole('button', { name: 'Calques', exact: true }).click();
+  await expect(side).toBeVisible();
+  await action(page, 'Paramètres');
+  await page.getByRole('button', { name: 'Remettre les panneaux à leur place' }).click();
+  await page.keyboard.press('Escape');
+  expect((await side.boundingBox())!.x).toBe(a.x);
+});
+
+test('estompe : mélange les couleurs en 2D et en 3D, annulable', async ({ page }) => {
+  await newProject(page);
+  await openRes(page, 'terre', 'minecraft:dirt');
+  await setBrush(page, { size: 4 });
+  await draw2d(page, [2, 2], [2, 13]);
+  const h = await hash(page, DIRT), before = await px(page, DIRT, 7, 7);
+  await page.getByRole('button', { name: 'Estompe (S)' }).click();
+  await draw2d(page, [2, 7], [12, 7]);
+  const after = await px(page, DIRT, 7, 7);
+  expect(after[0] - after[2]).toBeGreaterThan(before[0] - before[2]);
+  expect(after).not.toEqual(RED);
+  await page.getByRole('button', { name: 'Annuler (Ctrl+Z)' }).click();
+  expect(await hash(page, DIRT)).toBe(h);
+  await drag(page, [await at3d(page, [16, 12, 4]), await at3d(page, [16, 4, 12])]);
+  expect(await hash(page, DIRT)).not.toBe(h);
+});
+
+test('ajustements : aperçu, réinitialisation, une seule étape d’historique', async ({ page }) => {
+  await newProject(page);
+  await openRes(page, 'terre', 'minecraft:dirt');
+  await setBrush(page, { size: 16 });
+  await draw2d(page, [8, 8]);
+  const h = await hash(page, DIRT);
+  await page.getByRole('button', { name: 'Ajustements', exact: true }).click();
+  const pop = page.getByRole('dialog', { name: 'Ajustements' });
+  await pop.getByLabel('Teinte').fill('120');
+  await expect.poll(async () => { const c = await px(page, DIRT, 8, 8); return c[1] > c[0]; }).toBe(true);
+  await pop.getByRole('button', { name: 'Réinitialiser' }).click();
+  expect(await hash(page, DIRT)).toBe(h);
+  await pop.getByLabel('Luminosité').fill('0.5');
+  await pop.getByLabel('Contraste').fill('1.2');
+  await expect.poll(async () => (await px(page, DIRT, 8, 8))[0]).toBeLessThan(140);
+  await pop.getByRole('button', { name: 'Fermer' }).click();
+  expect(await hash(page, DIRT)).not.toBe(h);
+  await page.keyboard.press('Control+z');
+  expect(await hash(page, DIRT)).toBe(h);
+});
+
+test('couleurs : les cinq modes règlent la même couleur', async ({ page }) => {
+  await newProject(page);
+  await page.getByRole('button', { name: /^Couleur principale/ }).click();
+  const pop = page.getByRole('dialog', { name: 'Couleurs' }), col = () => page.evaluate(() => nxts.app().primary);
+  await pop.getByLabel('Code hexadécimal').fill('#102030');
+  expect(await col()).toBe('#102030');
+  await pop.getByLabel('Rouge, valeur').fill('255');
+  expect(await col()).toBe('#ff2030');
+  await expect(pop.getByLabel('Teinte, valeur')).toHaveValue('356');
+  await pop.getByRole('tab', { name: 'Classique' }).click();
+  const q = (await pop.locator('.sq').boundingBox())!;
+  await page.mouse.click(q.x + q.width - 1, q.y + 1);
+  expect((await col()).slice(0, 3)).toMatch(/#f[ef]/);
+  await pop.getByRole('tab', { name: 'Disque' }).click();
+  const w = (await pop.locator('.wheel').boundingBox())!;
+  await page.mouse.click(w.x + w.width / 2, w.y + w.height - 9);
+  const c = await col();
+  expect(parseInt(c.slice(3, 5), 16)).toBeGreaterThan(200);
+  expect(parseInt(c.slice(1, 3), 16)).toBeLessThan(40);
+  await pop.getByRole('tab', { name: 'Harmonies' }).click();
+  await pop.locator('.harm').first().getByRole('button').nth(1).click();
+  expect(parseInt((await col()).slice(1, 3), 16)).toBeGreaterThan(200);
+  await pop.getByRole('tab', { name: 'Palettes' }).click();
+  await pop.getByRole('button', { name: 'Ajouter' }).click();
+  expect(await page.evaluate(() => nxts.app().palette.length)).toBe(1);
 });

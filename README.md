@@ -13,7 +13,10 @@ Un studio de peinture pour les resource packs de **Minecraft Java Edition**, dir
 - **Peinture en 3D** sur les blocs, les objets et les entités courantes (une centaine de textures). Un trait passe d'une face à l'autre sans coupure.
 - **Éditeur 2D** relié aux mêmes pixels : ce que vous peignez d'un côté apparaît de l'autre.
 - **Calques** par texture : groupes, masques, écrêtage, 18 modes de fusion, opacité, verrou alpha, glisser-déposer.
-- **Outils** : pinceaux réglables et importables, gomme, sélection (rectangle, lasso, baguette), pot, dégradé, pipette, déplacement, transformation, symétrie.
+- **Outils** : pinceaux réglables et importables, estompe, gomme, sélection (rectangle, lasso, baguette), pot, dégradé, pipette, déplacement, transformation, symétrie.
+- **Ajustements** en direct sur un calque ou une sélection : flou, teinte, saturation, luminosité, contraste.
+- **Couleurs** : disque, carré, harmonies, valeurs et palettes, dont les couleurs de la texture ouverte.
+- **Interface flottante** : panneaux vitrés à déplacer par leur en-tête, tailles et opacité sous le pouce.
 - **Résolutions** de 16 à 1024, 28 × 28, ou personnalisées. Chaque calque est redimensionné séparément.
 - **Animations** : images, durée, interpolation, lecture en direct, fichier `.mcmeta`.
 - **Import** d'un pack `.zip`, d'un dossier ou d'images. En cas de doublon, rien n'est écrasé sans votre choix : remplacer, ignorer, dupliquer, comparer ou ajouter en calque.
@@ -30,7 +33,7 @@ Le dépôt et le site ne contiennent **aucun fichier de Minecraft**. Quand vous 
 
 ## Installer un pack
 
-1. Cliquez sur **Exporter**, puis **Exporter le pack .zip**.
+1. Ouvrez **Actions** (la clé, en haut à gauche), **Exporter le pack**, puis **Exporter le pack .zip**.
 2. Dans Minecraft : Options, Packs de ressources, **Ouvrir le dossier des packs**.
 3. Déposez-y le `.zip` et activez-le.
 
@@ -75,6 +78,6 @@ npm run check:vanilla -- 1.21.1   # contrôle le moteur sur un vrai client, tél
 
 ## Licence
 
-Code sous [licence MIT](LICENSE). Police [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) (OFL), icônes [Lucide](https://lucide.dev) (ISC).
+Code sous [licence MIT](LICENSE). Police [Inter](https://rsms.me/inter/) (OFL), icônes [Lucide](https://lucide.dev) (ISC).
 
 Projet non officiel, ni approuvé par Mojang ou Microsoft, ni associé à eux. Minecraft est une marque de Mojang Synergies AB. Vos packs doivent respecter les [règles d'utilisation de Minecraft](https://www.minecraft.net/usage-guidelines).

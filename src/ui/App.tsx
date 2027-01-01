@@ -1,7 +1,7 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { engine } from '../state/engine';
 import { droppedFiles } from '../state/io';
-import { setApp, useApp } from '../state/store';
+import { setApp, toast, useApp } from '../state/store';
 import { Dialogs } from './Dialogs';
 import { Editor, goHome } from './Editor';
 import { Home, openFiles } from './Home';
@@ -16,7 +16,7 @@ export function App() {
   const screen = useApp((s) => s.screen), busy = useApp((s) => s.busy), toasts = useApp((s) => s.toasts), [over, setOver] = useState(false);
   useEffect(() => {
     const ov = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); setOver(true); } }, out = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
-    const drop = (e: DragEvent) => { setOver(false); if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); void droppedFiles(e.dataTransfer).then(openFiles); };
+    const drop = (e: DragEvent) => { setOver(false); if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); void droppedFiles(e.dataTransfer).then(openFiles).catch((x) => toast(`Lecture impossible : ${x?.message ?? x}`, 'error')); };
     addEventListener('dragover', ov); addEventListener('dragleave', out); addEventListener('drop', drop);
     // Le bouton « retour » du navigateur ramène à la galerie au lieu de quitter le site.
     const pop = () => { if (engine.rec) void goHome(); };

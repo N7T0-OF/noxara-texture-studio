@@ -15,7 +15,7 @@
     "check:vanilla": "node scripts/check-vanilla.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/hanken-grotesk": "^6.0.2",
+    "@fontsource-variable/inter": "^6.0.3",
     "fflate": "^0.8.4",
     "lucide-react": "^1.98.0",
     "react": "^19.3.1",

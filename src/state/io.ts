@@ -163,9 +163,9 @@ export async function droppedFiles(dt: DataTransfer): Promise<PickedFile[]> {
     const r = (e as FileSystemDirectoryEntry).createReader();
     for (;;) { const l = await new Promise<FileSystemEntry[]>((ok, ko) => r.readEntries(ok, ko)); if (!l.length) break; for (const k of l) await walk(k); }
   };
-  const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => !!e);
-  if (!entries.length) return [...dt.files].map((file) => ({ path: file.name, file }));
-  for (const e of entries) await walk(e);
+  // Tout est lu avant la première attente : le navigateur vide ensuite `dt`. Seuls les dossiers passent par l'API d'entrées.
+  const list = [...dt.items].filter((i) => i.kind === 'file').map((i) => ({ dir: i.webkitGetAsEntry?.(), file: i.getAsFile() }));
+  for (const { dir, file } of list) if (dir?.isDirectory) await walk(dir); else if (file) out.push({ path: file.name, file });
   return out;
 }
 export type Decision = 'replace' | 'skip' | 'duplicate' | 'layer';

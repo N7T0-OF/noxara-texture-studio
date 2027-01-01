@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { adjustBuf, NO_ADJUST } from '../../src/core/ops';
 import { deflateSync, zlibSync } from 'fflate';
 import { editFrames, frameAt, frameSize, parseAnim, writeAnim } from '../../src/core/animation';
 import { BLEND_MODES, blendPixel, type BlendMode } from '../../src/core/blend';
@@ -107,3 +108,43 @@ describe('Animations', () => {
   it('ajoute et retire une image', () => { const b = newBuf(1, 2, new Uint8ClampedArray([...RED, ...BLUE])); expect([...editFrames(b, 1, 'duplicate', 0).data]).toEqual([...RED, ...RED, ...BLUE]); expect([...editFrames(b, 1, 'remove', 0).data]).toEqual(BLUE); expect(editFrames(b, 1, 'blank', 1).h).toBe(3); });
 });
 it('historique : annule, rétablit, coupe la branche et borne la mémoire', () => { const h = new History(100, 50); let v = 0; const go = (n: number, bytes = 1) => { const o = v; v = n; h.push({ label: '', paths: [], bytes, undo: () => { v = o; }, redo: () => { v = n; } }); }; go(1); go(2); h.undo(); expect(v).toBe(1); h.redo(); expect(v).toBe(2); h.undo(); go(5); expect(h.redo()).toBeNull(); h.undo(); h.undo(); expect(v).toBe(0); expect(h.undo()).toBeNull(); for (let i = 0; i < 10; i++) go(i, 30); expect(h.entries.length).toBe(3); });
+
+describe('Estompe et ajustements', () => {
+  const two = () => { const b = newBuf(16, 16); for (let i = 0; i < 256; i++) b.data.set(i % 16 < 8 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4); return b; };
+  const round = { ...DEFAULT_BRUSHES.find((b) => b.id === 'classic')!, size: 4, pressureSize: false };
+  const run = (buf = two(), extra = {}) => { const s = new Stroke(round, [0, 255, 0, 255], false, () => ({ path: 'p', buf, alphaLock: false, isMask: false, ...extra }), true); for (let x = 4; x <= 13; x++) s.dab2D('p', x, 8, 1); return { buf, s }; };
+  it('étale le rouge dans le bleu sans poser la couleur du pinceau', () => {
+    const { buf, s } = run(), c = getPx(buf, 10, 8);
+    expect(c[0]).toBeGreaterThan(40);
+    expect(c[2]).toBeGreaterThan(0);
+    expect(c[1]).toBe(0);
+    expect(c[3]).toBe(255);
+    const [p] = s.finish();
+    expect(p.before).not.toEqual(p.after);
+    s.cancel();
+    expect(buf.data).toEqual(two().data);
+  });
+  it('ne change rien sur un aplat et n’assombrit pas au contact du vide', () => {
+    const flat = newBuf(16, 16);
+    flat.data.fill(200);
+    expect(new Set(run(flat).buf.data)).toEqual(new Set([200]));
+    const half = newBuf(16, 16);
+    for (let i = 0; i < 256; i++) if (i % 16 < 8) half.data.set([240, 120, 60, 255], i * 4);
+    const c = getPx(run(half).buf, 9, 8);
+    expect(c[3]).toBeGreaterThan(20);
+    expect(Math.abs(c[0] - 240)).toBeLessThan(6);
+  });
+  it('respecte la sélection', () => { const buf = two(); run(buf, { sel: new Uint8Array(256) }); expect(buf.data).toEqual(two().data); });
+  it('réglages neutres : identique ; teinte, lumière, flou borné à la zone', () => {
+    const b = two(), r = { x: 0, y: 0, w: 16, h: 16 };
+    expect(adjustBuf(b, NO_ADJUST, r, null)).toEqual(b.data);
+    const d = adjustBuf(b, { ...NO_ADJUST, bri: 0.5 }, r, null);
+    expect(d[0]).toBeGreaterThan(125); expect(d[0]).toBeLessThan(130);
+    const g = adjustBuf(b, { ...NO_ADJUST, sat: 0 }, r, null);
+    expect(g[0]).toBe(g[1]);
+    const left = { x: 0, y: 0, w: 8, h: 16 }, f = adjustBuf(b, { ...NO_ADJUST, blur: 3 }, left, null);
+    expect(f).toEqual(b.data);
+    expect(adjustBuf(b, { ...NO_ADJUST, blur: 2 }, r, null)[7 * 4 + 2]).toBeGreaterThan(50);
+    expect(adjustBuf(b, { ...NO_ADJUST, hue: 90, blur: 1 }, r, new Uint8Array(256))).toEqual(b.data);
+  });
+});

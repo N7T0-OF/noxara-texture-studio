@@ -223,3 +223,42 @@ export function checkSize(path: string, w: number, h: number, anim: AnimMeta | n
   if (Math.max(fw, fh) > 1024) out.push({ level: 'warn', text: 'Au-delà de 1024 px, l’atlas peut dépasser la mémoire de certaines cartes graphiques.' });
   return out;
 }
+
+/** Réglages du calque : flou en pixels, teinte en degrés, le reste en facteurs (1 = inchangé). */
+export interface Adjust { blur: number; hue: number; sat: number; bri: number; con: number }
+export const NO_ADJUST: Adjust = { blur: 0, hue: 0, sat: 1, bri: 1, con: 1 };
+/** Applique les réglages à `r`, limités à la sélection. Le flou ne mélange jamais deux zones voisines de la texture. */
+export function adjustBuf(src: Buf, a: Adjust, r: Rect, sel: Uint8Array | null): Uint8ClampedArray {
+  const out = src.data.slice(), { w } = src, n = r.w * r.h;
+  const px = new Float32Array(n * 4);
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const i = ((y + r.y) * w + x + r.x) * 4, o = (y * r.w + x) * 4, al = src.data[i + 3];
+    px[o] = src.data[i] * al; px[o + 1] = src.data[i + 1] * al; px[o + 2] = src.data[i + 2] * al; px[o + 3] = al;
+  }
+  if (a.blur > 0) {
+    const R = Math.ceil(a.blur * 2), K = Array.from({ length: 2 * R + 1 }, (_, i) => Math.exp(-((i - R) ** 2) / (2 * a.blur * a.blur))), sum = K.reduce((s, v) => s + v, 0), tmp = new Float32Array(n * 4);
+    const pass = (from: Float32Array, to: Float32Array, len: number, lines: number, step: number, next: number) => {
+      for (let l = 0; l < lines; l++) for (let p = 0; p < len; p++) for (let c = 0; c < 4; c++) {
+        let v = 0;
+        for (let k = -R; k <= R; k++) v += from[(l * next + Math.min(len - 1, Math.max(0, p + k)) * step) * 4 + c] * K[k + R];
+        to[(l * next + p * step) * 4 + c] = v / sum;
+      }
+    };
+    pass(px, tmp, r.w, r.h, 1, r.w);
+    pass(tmp, px, r.h, r.w, r.w, 1);
+  }
+  // Rotation de teinte à luminance constante, comme le filtre CSS hue-rotate.
+  const h = (a.hue * Math.PI) / 180, c = Math.cos(h), s = Math.sin(h);
+  const H = [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.14, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072];
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const k = (y + r.y) * w + x + r.x, i = k * 4, o = (y * r.w + x) * 4, al = px[o + 3], m = sel ? sel[k] / 255 : 1;
+    if (!al || !m) continue;
+    let R = px[o] / al, G = px[o + 1] / al, B = px[o + 2] / al;
+    if (a.hue) [R, G, B] = [H[0] * R + H[1] * G + H[2] * B, H[3] * R + H[4] * G + H[5] * B, H[6] * R + H[7] * G + H[8] * B];
+    const L = 0.2126 * R + 0.7152 * G + 0.0722 * B, f = (v: number) => ((L + (v - L) * a.sat) * a.bri - 127.5) * a.con + 127.5;
+    const a1 = src.data[i + 3] + (al - src.data[i + 3]) * m, a0 = src.data[i + 3];
+    [R, G, B].forEach((v, j) => { out[i + j] = a1 ? (src.data[i + j] * a0 * (1 - m) + Math.min(255, Math.max(0, f(v))) * al * m) / a1 : 0; });
+    out[i + 3] = a1;
+  }
+  return out;
+}

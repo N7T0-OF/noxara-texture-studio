@@ -18,7 +18,11 @@ export class Stroke {
     private color: RGBA,
     private erase: boolean,
     private resolve: (path: string) => StrokeTarget | null,
+    /** Estompe : chaque empreinte étale la couleur ramassée au lieu d'en poser une. */
+    private smudge = false,
   ) {}
+  private batch: { t: Live; k: number; c: number }[] = [];
+  private carried = new Map<number, [number, number, number, number]>();
 
   private target(path: string): Live | null {
     let t = this.live.get(path);
@@ -36,16 +40,42 @@ export class Stroke {
     if (x < c.x || y < c.y || x >= c.x + c.w || y >= c.y + c.h) return;
     const k = y * t.buf.w + x;
     if (t.sel) { cov *= t.sel[k] / 255; if (!cov) return; }
+    if (this.smudge) { this.batch.push({ t, k, c: cov }); this.extend(t, x, y); return; }
     const m = this.brush.buildUp ? t.mask[k] + cov * (1 - t.mask[k]) : Math.max(t.mask[k], cov);
     if (m === t.mask[k]) return;
     t.mask[k] = m;
+    this.extend(t, x, y);
+  }
+  private extend(t: Live, x: number, y: number) {
     const p = t.pending;
     if (!p) t.pending = { x, y, w: 1, h: 1 };
     else if (x < p.x || y < p.y || x >= p.x + p.w || y >= p.y + p.h) t.pending = unionRect(p, { x, y, w: 1, h: 1 });
   }
+  /**
+   * Fin d'une empreinte. En estompe, elle dépose la couleur portée puis en ramasse une nouvelle.
+   * `slot` sépare les traits symétriques, qui portent chacun leur couleur. Calcul en alpha prémultiplié.
+   */
+  endDab(slot = 0) {
+    const l = this.batch;
+    if (!this.smudge || !l.length) return;
+    this.batch = [];
+    const s = [0, 0, 0, 0];
+    let n = 0;
+    for (const { t, k, c } of l) { const d = t.buf.data, i = k * 4, a = d[i + 3] * c; s[0] += d[i] * a; s[1] += d[i + 1] * a; s[2] += d[i + 2] * a; s[3] += a; n += c; }
+    const seen: [number, number, number, number] = [s[0] / n, s[1] / n, s[2] / n, s[3] / n], old = this.carried.get(slot);
+    if (!old) { this.carried.set(slot, seen); return; }
+    for (const { t, k, c } of l) {
+      const d = t.buf.data, i = k * 4, a = c * this.brush.opacity, a0 = d[i + 3], a1 = a0 + (old[3] - a0) * a;
+      if (t.alphaLock && !a0) continue;
+      if (a1 > 0) for (let j = 0; j < 3; j++) d[i + j] = (d[i + j] * a0 * (1 - a) + old[j] * a) / a1;
+      if (!t.alphaLock) d[i + 3] = a1;
+    }
+    this.carried.set(slot, old.map((v, j) => v + (seen[j] - v) * 0.35) as typeof seen);
+  }
   /** Empreinte 2D centrée en (cx, cy), en texels. `mirror` liste les axes de symétrie. */
   dab2D(path: string, cx: number, cy: number, pressure: number, mirror: ((x: number, y: number) => [number, number])[] = []) {
     const b = this.brush, r = dabRadius(b, pressure), s = dabStrength(b, pressure);
+    let slot = 0;
     for (const m of [(x: number, y: number): [number, number] => [x, y], ...mirror]) {
       let [x, y] = m(cx, cy);
       x = snapCenter(b, x, r); y = snapCenter(b, y, r);
@@ -54,6 +84,7 @@ export class Stroke {
         const c = coverage(b, tx + 0.5 - x, ty + 0.5 - y, r, tx, ty);
         if (c > 0) this.plot(path, tx, ty, c * s);
       }
+      this.endDab(slot++);
     }
   }
   /** Applique la couverture en attente et renvoie les zones modifiées. */
@@ -65,7 +96,7 @@ export class Stroke {
       let [cr, cg, cb] = this.color;
       const ca = (this.color[3] / 255) * this.brush.opacity;
       if (t.isMask) cr = cg = cb = this.erase ? 0 : Math.round(0.3 * cr + 0.59 * cg + 0.11 * cb);
-      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+      if (!this.smudge) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
         const k = y * w + x, i = k * 4, a = t.mask[k] * ca;
         if (!a) continue;
         const ab = B[i + 3] / 255;

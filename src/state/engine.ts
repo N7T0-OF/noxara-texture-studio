@@ -6,8 +6,7 @@ import { blockTextures, buildLibrary, itemLayers, specialBlock, tintFor, type Re
 import { assetPath, cubeQuads, defaultState, elementQuads, flatQuads, itemQuads, resolveModel, rotateState, splitFaces, stateModels, stateProps, type BlockStateJson, type Model, type Quad } from '../core/model';
 import { clipRect, cloneBuf, fullRect, hashBuf, newBuf, readRect, writeRect, type Buf, type Rect } from '../core/pixels';
 import { decodePNG, encodePNG, pngSize } from '../core/png';
-import type { Float, Interp } from '../core/ops';
-import { resizeBuf } from '../core/ops';
+import { adjustBuf, resizeBuf, type Adjust, type Float, type Interp } from '../core/ops';
 import type { PixelPatch } from '../core/stroke';
 import type { TexInfo } from '../core/surface';
 import type { VanillaIndex } from '../core/vanilla';
@@ -35,6 +34,8 @@ class Engine {
   tex: string | null = null;
   sel: { path: string; mask: Uint8Array } | null = null;
   float: FloatState | null = null;
+  /** Ajustement en cours d'aperçu sur un calque. */
+  adj: { path: string; buf: Buf; before: Uint8ClampedArray; region: Rect; sel: Uint8Array | null; v: Adjust } | null = null;
   frames = new Map<string, number>();
   tick = 0;
   clipboard: Buf | null = null;
@@ -92,7 +93,7 @@ class Engine {
     if (this.rec) { this.commitFloat(); await this.flush(); }
     this.unlock?.();
     this.unlock = null;
-    this.rec = this.res = this.tex = this.sel = this.float = this.vanilla = this.bin = null;
+    this.rec = this.res = this.tex = this.sel = this.float = this.adj = this.vanilla = this.bin = null;
     for (const m of [this.docs, this.files, this.comp, this.src, this.orig, this.previews, this.pjson, this.jsonCache, this.animCache, this.saved, this.frames, this.byKey]) m.clear();
     this.dirty.clear();
     this.history.clear();
@@ -227,7 +228,7 @@ class Engine {
     bump('docs');
   }
   setTex(path: string, face: number | null = null) {
-    if (this.float && this.float.path !== path) this.commitFloat();
+    if ((this.float ?? this.adj) && (this.float ?? this.adj)!.path !== path) this.commitFloat();
     if (this.sel && this.sel.path !== path) { this.sel = null; bump('sel'); }
     const changed = this.tex !== path;
     this.tex = path;
@@ -382,7 +383,7 @@ class Engine {
     if (this.rec?.tags[path]) { this.dirty.add(path); this.schedule(); }
     bump('docs');
   }
-  undo() { if (this.float) { this.cancelFloat(); return; } this.after(this.history.undo(), 'Annulé'); }
+  undo() { if (this.adj) { this.setAdjust(null); return; } if (this.float) { this.cancelFloat(); return; } this.after(this.history.undo(), 'Annulé'); }
   redo() { this.commitFloat(); this.after(this.history.redo(), 'Rétabli'); }
   jump(pos: number) { this.commitFloat(); while (this.history.pos > pos) this.history.undo(); while (this.history.pos < pos) this.history.redo(); bump('history', 'docs'); }
   private after(e: ReturnType<History['undo']>, verb: string) {
@@ -399,6 +400,7 @@ class Engine {
 
   // --- Transformation flottante ---
   commitFloat() {
+    this.commitAdjust();
     const s = this.float;
     if (!s) return;
     this.float = null;
@@ -406,6 +408,29 @@ class Engine {
     const buf = l && (d.editMask && l.mask ? l.mask : l.buf);
     if (buf) this.patchFrom('Transformation', s.path, buf, s.before.data);
     this.setSel(null);
+  }
+  /** Aperçu en direct ; `null` rend au calque son état de départ. */
+  setAdjust(v: Adjust | null) {
+    if (!this.adj) {
+      if (!v || !this.tex) return;
+      this.commitFloat();
+      const t = this.paintTarget(this.tex);
+      if (typeof t === 'string') { toast(t); return; }
+      this.adj = { path: this.tex, buf: t.buf, before: t.buf.data.slice(), region: this.region(this.tex), sel: this.sel?.path === this.tex ? this.sel.mask : null, v };
+    }
+    const s = this.adj;
+    s.buf.data.set(v ? adjustBuf({ ...s.buf, data: s.before }, v, s.region, s.sel) : s.before);
+    s.buf.rev++;
+    if (v) s.v = v; else this.adj = null;
+    this.refresh(s.path, s.region);
+    bump('sel');
+  }
+  commitAdjust() {
+    const s = this.adj;
+    if (!s) return;
+    this.adj = null;
+    this.patchFrom('Ajustements', s.path, s.buf, s.before);
+    bump('sel');
   }
   cancelFloat() {
     const s = this.float;

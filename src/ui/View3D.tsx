@@ -5,7 +5,7 @@ import type { Quad, V3 } from '../core/model';
 import { add, mul } from '../core/model';
 import { pick } from '../core/surface';
 import { engine } from '../state/engine';
-import { app, setApp, toast, useApp } from '../state/store';
+import { app, setApp, toast, useApp, isStroke } from '../state/store';
 import { tools } from '../state/tools';
 import { bindGestures } from './gestures';
 
@@ -32,16 +32,14 @@ export function View3D({ main }: { main: boolean }) {
     let gl: THREE.WebGLRenderer;
     try { gl = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }); } catch { host.textContent = 'WebGL n’est pas disponible dans ce navigateur : la vue 3D est désactivée, la 2D reste utilisable.'; return; }
     gl.outputColorSpace = THREE.LinearSRGBColorSpace;
-    gl.setClearColor(0x1d1f22);
+    gl.setClearColor(0x3b4454);
     const el = gl.domElement;
     el.className = 'viewport';
     el.dataset.testid = 'view3d';
     host.append(el);
     const scene = new THREE.Scene(), root = new THREE.Group(), persp = new THREE.PerspectiveCamera(30, 1, 1, 4000), orth = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 4000);
     scene.add(root);
-    const grid = new THREE.GridHelper(48, 3, 0x4a4e55, 0x33363b);
-    scene.add(grid);
-    const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb454, depthTest: false }));
+    const outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false }));
     outline.renderOrder = 9999;
     scene.add(outline);
 
@@ -58,6 +56,8 @@ export function View3D({ main }: { main: boolean }) {
       for (const c of [persp, orth]) { c.position.copy(target).addScaledVector(d, c === orth ? 400 : dist); c.up.copy(up); c.lookAt(target); c.updateProjectionMatrix(); c.updateMatrixWorld(); }
       need = true;
     };
+    /** Dans une vue plus haute que large, la caméra recule pour que le modèle tienne en largeur. */
+    const narrow = () => Math.max(1, (H / W) * 0.85);
     const pxPerUnit = () => H / (2 * dist * Math.tan(15 * RAD));
     const ray = (sx: number, sy: number): { o: V3; d: V3 } => {
       const r = new THREE.Raycaster();
@@ -132,13 +132,11 @@ export function View3D({ main }: { main: boolean }) {
       const box = new THREE.Box3().setFromObject(root);
       if (box.isEmpty()) return;
       const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length(), k = engine.model.kind;
-      grid.position.y = k === 'block' ? box.min.y - 0.02 : k === 'entity' ? -0.02 : box.min.y - 2;
-      grid.position.x = grid.position.z = 8;
       const key = engine.res?.key ?? '';
       if (key === shownKey) { need = true; return; }
       shownKey = key;
       const chest = k === 'entity' && /chest/.test(engine.res!.id);
-      home = { yaw: k === 'item' || k === 'flat' ? 20 : chest ? 35 : k === 'entity' ? 155 : 135, pitch: k === 'flat' ? 8 : k === 'item' ? 12 : k === 'entity' ? 14 : 30, dist: Math.max(30, size * (k === 'block' ? 2.65 : 2.5)) * Math.max(1, H / W), target: c };
+      home = { yaw: k === 'item' || k === 'flat' ? 20 : chest ? 35 : k === 'entity' ? 155 : 135, pitch: k === 'flat' ? 8 : k === 'item' ? 12 : k === 'entity' ? 14 : 30, dist: Math.max(30, size * (k === 'block' ? 2.65 : 2.5)) * narrow(), target: c };
       yaw = home.yaw; pitch = home.pitch; dist = home.dist; target = home.target.clone();
       goal = null;
       place();
@@ -152,7 +150,7 @@ export function View3D({ main }: { main: boolean }) {
     };
     Object.assign(view3d, api);
 
-    const ro = new ResizeObserver(() => { const r = host.getBoundingClientRect(); if (!r.width) return; W = r.width; H = r.height; gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); gl.setSize(W, H); place(); });
+    const ro = new ResizeObserver(() => { const r = host.getBoundingClientRect(); if (!r.width || !r.height) return; const k = narrow(); W = r.width; H = r.height; dist *= narrow() / k; home.dist *= narrow() / k; gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); gl.setSize(W, H); place(); });
     ro.observe(host);
 
     let last = 0, tickAcc = 0;
@@ -202,7 +200,7 @@ export function View3D({ main }: { main: boolean }) {
         if (s.tool === 'transform') { toast('La transformation se fait dans la vue 2D.'); setApp({ view: 'split' }); return false; }
         engine.setTex(h.quad.tex, clickFace);
         goal = null;
-        if ((s.tool === 'brush' || s.tool === 'eraser') && !i.alt) { job = 'stroke'; lastAt = { x, y }; tools.strokeBegin3D(h, i, x, y); tools.stroke3D(x, y, i, ray, pxPerUnit(), true); } else { job = 'tool'; plane = h.quad; tools.down(h.quad.tex, { x: h.x, y: h.y }, i, tools.faceRect(h.quad)); }
+        if (isStroke(s.tool) && !i.alt) { job = 'stroke'; lastAt = { x, y }; tools.strokeBegin3D(h, i, x, y); tools.stroke3D(x, y, i, ray, pxPerUnit(), true); } else { job = 'tool'; plane = h.quad; tools.down(h.quad.tex, { x: h.x, y: h.y }, i, tools.faceRect(h.quad)); }
         return true;
       },
       draw(x, y, i) {

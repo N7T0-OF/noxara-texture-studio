@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/hanken-grotesk';
+import '@fontsource-variable/inter';
 import './styles.css';
 import { App } from './ui/App';
 import { engine } from './state/engine';
