@@ -132,6 +132,11 @@ export function View2D({ main }: { main: boolean }) {
         for (let j = 1; j < r.h; j++) { x.moveTo(0, j); x.lineTo(r.w, j); }
         x.strokeStyle = 'rgba(0,0,0,.28)'; x.stroke();
       }
+      if (s.edges && engine.model.kind !== 'flat') {
+        const o = new Path2D(), f = info, seen = new Set<string>();
+        if (f) for (const q of engine.model.quads) { const k = q.uv.join(); if (q.tex !== path || seen.has(k)) continue; seen.add(k); const a = Math.min(q.uv[0], q.uv[2]) * f.fw, c = Math.min(q.uv[1], q.uv[3]) * f.fh, oy = s.fullStrip ? f.index * f.fh : 0; o.rect(a, c + oy, Math.abs(q.uv[2] - q.uv[0]) * f.fw, Math.abs(q.uv[3] - q.uv[1]) * f.fh); }
+        x.strokeStyle = '#ffffffcc'; x.lineWidth = 1.5 * px; x.stroke(o);
+      }
       if (s.guide.on) {
         const g = s.guide, o = new Path2D();
         for (let i = 0; i <= r.w; i += g.size) { o.moveTo(i, 0); o.lineTo(i, r.h); }

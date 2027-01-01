@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, ClipboardCopy, ClipboardPaste, Copy, Download, FileImage, FlipHorizontal2, FlipVertical2, FolderInput, Hand, HardDrive, History, ImagePlus, Info, Keyboard, PackageOpen, Save, Scaling, Scissors, Settings, Trash2, Upload } from 'lucide-react';
+import { Box, ClipboardCopy, ClipboardPaste, Copy, Download, FileImage, FlipHorizontal2, FlipVertical2, FolderInput, Hand, HardDrive, History, ImagePlus, Info, Keyboard, PackageOpen, Save, Scaling, Scissors, Settings, SquareSplitHorizontal, Trash2, Upload } from 'lucide-react';
 import { encodePNG } from '../core/png';
 import { duplicateLayer } from '../core/layers';
 import { engine } from '../state/engine';
@@ -37,8 +37,9 @@ export function ActionsPanel({ showTab }: { showTab: (t: PanelTab) => void }) {
       {act(Trash2, 'Effacer le calque actif', () => tools.clear('Calque vidé'), 'bad')}</>}
     {tab === 'canvas' && <>
       {act(Scaling, 'Changer la résolution', () => openDialog('resize'))}
+      {act(SquareSplitHorizontal, 'Comparer en détail avec l’original', () => openDialog('compare'))}
       <Toggle label="Guide de dessin" hint="Grille posée sur la texture et sur le modèle." on={s.guide.on} onChange={(on) => setApp({ guide: { ...s.guide, on } })} />{s.guide.on && <Guide />}
-      <Toggle label="Grille de pixels" on={s.grid} onChange={(grid) => setApp({ grid })} /><Toggle label="Arêtes du modèle" on={s.edges} onChange={(edges) => setApp({ edges })} /><Toggle label="Mosaïque 3 × 3 en 2D" on={s.tile} onChange={(tile) => setApp({ tile })} />
+      <Toggle label="Grille de pixels" on={s.grid} onChange={(grid) => setApp({ grid })} /><Toggle label="Arêtes et contours UV" on={s.edges} onChange={(edges) => setApp({ edges })} /><Toggle label="Mosaïque 3 × 3 en 2D" on={s.tile} onChange={(tile) => setApp({ tile })} />
       <Background />
       {act(FlipHorizontal2, 'Retourner horizontalement', () => tools.flip('h'))}{act(FlipVertical2, 'Retourner verticalement', () => tools.flip('v'))}
       {act(Info, 'Propriétés et animation', () => showTab('props'))}{act(History, 'Historique', () => showTab('history'))}</>}

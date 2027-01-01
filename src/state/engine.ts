@@ -178,6 +178,7 @@ class Engine {
     const b = (await this.readVanilla(path)) ?? (await this.readSource(path).catch(() => null)), t = this.bakedTint(path);
     this.orig.set(path, b && t ? tintBuf(b, t) : b);
   }
+  async original(path: string) { await this.loadOriginal(path); return this.orig.get(path) ?? null; }
   /** Tampon pour une vignette, sans garder la texture en mémoire vive. */
   async preview(path: string): Promise<Buf | null> {
     const live = this.comp.get(path) ?? this.src.get(path) ?? this.previews.get(path);
@@ -313,14 +314,14 @@ class Engine {
     if (!this.model.quads.some((q) => q.tex === this.tex) && this.model.quads[0]) this.setTex(this.model.quads[0].tex);
     this.touchRec();
   }
-  quadsFor(r: Resource, size: (p: string) => { w: number; h: number } | null, alpha: (p: string) => Buf | null): Model {
+  quadsFor(r: Resource, size: (p: string) => { w: number; h: number } | null, alpha: (p: string) => Buf | null, over: Record<string, string> = {}): Model {
     if (r.kind === 'block') {
       const sp = specialBlock(r.id);
       if (sp?.cube) return { kind: 'block', quads: cubeQuads(sp.cube) };
       if (sp?.entity) { const s = size(sp.entity), q = s && entityQuads(sp.entity, s.w, s.h); return { kind: 'entity', quads: q ? (sp.head ? q.filter((k) => /^(Tête|Coiffe)/.test(k.part ?? '')) : q) : cubeQuads(sp.entity) }; }
       const bs = this.json(assetPath(r.id, 'blockstates')) as BlockStateJson;
       const quads: Quad[] = [];
-      for (const a of stateModels(bs, this.stateOf(r.key))) {
+      for (const a of stateModels(bs, { ...this.stateOf(r.key), ...over })) {
         const m = resolveModel(a.model, this.json);
         if (m?.elements) quads.push(...rotateState(elementQuads(m.elements, m.textures), a.x, a.y, a.z, a.uvlock));
       }
@@ -356,14 +357,45 @@ class Engine {
   }
   async buildModel() {
     if (!this.res) return;
-    if (this.me) { this.showEdit(); return; }
-    let m = this.quadsFor(this.res, (p) => this.size(p), (p) => this.display(p));
+    if (this.me) { this.around = []; this.showEdit(); return; }
+    this.around = this.scenery();
+    let m = this.quadsFor(this.res, (p) => this.size(p), (p) => this.display(p), this.links([0, 0, 0]));
+    await Promise.all([...new Set(this.around.flatMap((a) => a.quads.map((q) => q.tex)))].map((p) => this.loadTexture(p)));
     await Promise.all([...new Set(m.quads.map((q) => q.tex))].map((p) => this.loadTexture(p)));
     if (this.me) return;
     const outer = app().outer;
     if (outer !== 'show') m = { ...m, quads: m.quads.filter((q) => !q.overlay || outer === 'paint').map((q) => ({ ...q, overlay: false })) };
     this.model = m;
     bump('model');
+  }
+  /** Blocs voisins de la scène, décor non peint autour du modèle. */
+  around: { at: [number, number, number]; quads: Quad[] }[] = [];
+  private cells(): [number, number, number][] {
+    const s = app().scene, out: [number, number, number][] = [], R = [-1, 0, 1];
+    if (s === 'single' || this.res?.kind !== 'block') return out;
+    if (s === 'wall') for (const y of R) for (const x of R) out.push([x, y, 0]);
+    else if (s === 'floor') for (const z of R) for (const x of R) out.push([x, 0, z]);
+    else if (s === 'cube') for (const y of R) for (const z of R) for (const x of R) out.push([x, y, z]);
+    // Petite scène : sol, angle de murs et pilier, pour juger la répétition et les raccords ensemble.
+    else { for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) out.push([x, 0, z]); for (const y of [1, 2, 3]) { for (let k = -2; k <= 2; k++) out.push([k, y, 2]); for (let k = -2; k <= 1; k++) out.push([-2, y, k]); } out.push([1, 1, -1]); }
+    return out.filter((c) => c.some(Boolean));
+  }
+  /** État d'un bloc d'après ses voisins : clôtures, vitres et murs se relient comme en jeu. */
+  private links(at: [number, number, number]): Record<string, string> {
+    const cells = this.cells();
+    if (!cells.length || !this.res) return {};
+    const has = new Set([...cells, [0, 0, 0]].map((c) => c.join())), props = this.props(this.res.key), out: Record<string, string> = {};
+    for (const [d, dx, dy, dz] of [['north', 0, 0, -1], ['south', 0, 0, 1], ['east', 1, 0, 0], ['west', -1, 0, 0], ['up', 0, 1, 0], ['down', 0, -1, 0]] as const) {
+      const v = props[d], on = has.has([at[0] + dx, at[1] + dy, at[2] + dz].join());
+      if (!v || d === 'up') continue;
+      const yes = ['true', 'low', 'side'].find((k) => v.includes(k)), no = ['false', 'none'].find((k) => v.includes(k));
+      if (yes && no) out[d] = on ? yes : no;
+    }
+    return out;
+  }
+  private scenery(): Engine['around'] {
+    const r = this.res!, cache = new Map<string, Quad[]>();
+    return this.cells().map((at) => { const over = this.links(at), k = JSON.stringify(over); if (!cache.has(k)) cache.set(k, this.quadsFor(r, (p) => this.size(p), () => null, over).quads); return { at, quads: cache.get(k)! }; });
   }
   /** Teinte (0-1) que le jeu applique partout où cette texture est affichée, ou `null`. */
   tintOf(path: string | null): [number, number, number] | null {

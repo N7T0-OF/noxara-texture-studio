@@ -23,6 +23,8 @@ export const view3d = {
   /** Poignées de l'éditeur de modèles visibles à l'écran. */
   handles: (): Handle[] => [],
 };
+/** Multiplicateur de lumière : plein jour, ombre, nuit, torche. Appliqué à l'aperçu seulement. */
+const LIGHTS = { full: [1, 1, 1], shade: [0.62, 0.64, 0.7], night: [0.22, 0.25, 0.36], torch: [0.95, 0.74, 0.5] } as const;
 interface Handle { id: string; x: number; y: number }
 const AXIS_COLOR = [0xff6473, 0x86e07a, 0x5ca8ff];
 const SIDES: Dir[] = ['east', 'west', 'up', 'down', 'south', 'north'];
@@ -215,7 +217,7 @@ export function View3D({ main }: { main: boolean }) {
       const groups: { tex: string; double: boolean; quads: Quad[] }[] = [];
       // L'ordre de déclaration est conservé : les overlays se dessinent par-dessus leur base.
       for (const q of engine.model.quads) { const g = groups[groups.length - 1]; if (g?.tex === q.tex && g.double === !!q.double) g.quads.push(q); else groups.push({ tex: q.tex, double: !!q.double, quads: [q] }); used.add(q.tex); }
-      groups.forEach((g, gi) => {
+      const light = new THREE.Color(...LIGHTS[s.light]), around = new THREE.Group(), mesh = (g: (typeof groups)[number], gi: number, to: THREE.Group) => {
         const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
         for (const q of g.quads) {
           const c = [q.o, add(q.o, q.eu), add(add(q.o, q.eu), q.ev), add(q.o, q.ev)], n = pos.length / 3;
@@ -237,9 +239,27 @@ export function View3D({ main }: { main: boolean }) {
         const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture(g.tex), vertexColors: true, transparent: true, alphaTest: 0.02, side: g.double ? THREE.DoubleSide : THREE.FrontSide }));
         // Interpolation « centroid » : sans elle, l'anticrénelage déborde sur les pixels voisins de l'atlas au bord des faces.
         m.material.onBeforeCompile = (sh) => { for (const k of ['vertexShader', 'fragmentShader'] as const) { const inc = k === 'vertexShader' ? 'uv_pars_vertex' : 'uv_pars_fragment'; sh[k] = sh[k].replace(`#include <${inc}>`, THREE.ShaderChunk[inc].replace('varying vec2 vMapUv', 'centroid varying vec2 vMapUv')); } };
+        m.material.color = light;
         m.renderOrder = gi;
-        root.add(m);
-      });
+        to.add(m);
+      };
+      groups.forEach((g, gi) => mesh(g, gi, root));
+      // Voisins de la scène : une géométrie par état, réutilisée à chaque place.
+      const kinds = new Map<Quad[], THREE.Group>();
+      for (const c of engine.around) {
+        let g = kinds.get(c.quads);
+        if (!g) {
+          g = new THREE.Group();
+          const l: typeof groups = [];
+          for (const q of c.quads) { const e = l[l.length - 1]; if (e?.tex === q.tex && e.double === !!q.double) e.quads.push(q); else l.push({ tex: q.tex, double: !!q.double, quads: [q] }); used.add(q.tex); }
+          l.forEach((e, i) => mesh(e, i, g!));
+          kinds.set(c.quads, g);
+        }
+        const k = g.clone();
+        k.position.set(c.at[0] * 16, c.at[1] * 16, c.at[2] * 16);
+        around.add(k);
+      }
+      if (around.children.length) root.add(around);
       for (const [p, e] of texs) if (!used.has(p)) { e.t.dispose(); texs.delete(p); } else { e.stale = true; }
       buildMarks();
       frame();
@@ -247,10 +267,10 @@ export function View3D({ main }: { main: boolean }) {
     /** Recentre la caméra sur un nouveau modèle sans bouger quand seul l'état change. */
     let shownKey = '';
     const frame = () => {
-      const box = new THREE.Box3().setFromObject(root);
+      const box = new THREE.Box3().setFromObject(root), part = new THREE.Vector3(8, 8, 8);
       if (box.isEmpty()) return;
-      const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length(), k = engine.model.kind;
-      const key = engine.res?.key ?? '';
+      const c = engine.around.length ? box.getCenter(part) : box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length(), k = engine.model.kind;
+      const key = `${engine.res?.key ?? ''}|${engine.around.length}`;
       if (key === shownKey) { need = true; return; }
       shownKey = key;
       const chest = k === 'entity' && /chest/.test(engine.res!.id);
@@ -343,12 +363,13 @@ export function View3D({ main }: { main: boolean }) {
     });
     const release = () => { if (clickFace != null && !job && modeling()) { const q = engine.model.quads[clickFace]; clickFace = null; if (q) modeler.select(q.el!, additive, q.dir); else if (!additive) modeler.select(null); return; } if (clickFace != null && !job) { const q = engine.model.quads[clickFace]; if (q) engine.setTex(q.tex, clickFace); clickFace = null; } };
     host.addEventListener('pointerup', release);
-    const wheel = (e: WheelEvent) => { e.preventDefault(); api.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012))); };
+    const wheel = (e: WheelEvent) => { e.preventDefault(); if (app().lockCam) return; api.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0012))); };
     host.addEventListener('wheel', wheel, { passive: false });
     const off = engine.onPixels((p) => { const e = texs.get(p); if (e) e.stale = true; });
     let prev = app();
     const unsub = useApp.subscribe((s) => {
-      if (s.rev.model !== prev.rev.model || s.tint !== prev.tint || s.shade !== prev.shade) rebuild();
+      if (s.rev.model !== prev.rev.model || s.tint !== prev.tint || s.shade !== prev.shade || s.light !== prev.light) rebuild();
+      if (s.scene !== prev.scene) void engine.buildModel();
       if (s.activeFace !== prev.activeFace || s.rev.model !== prev.rev.model) showFace();
       if (s.rev.model !== prev.rev.model || s.mode3d !== prev.mode3d || s.gizmo !== prev.gizmo || s.view !== prev.view) buildGizmo();
       if (s.bg !== prev.bg) { gl.setClearColor(s.bg); need = true; }

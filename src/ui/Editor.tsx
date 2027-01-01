@@ -11,6 +11,7 @@ import { Btn, CtxMenu, Floating, Seg } from './bits';
 import { LayersPanel } from './Layers';
 import { ModelPanel } from './Model';
 import { LibraryPanel, ResNav } from './Library';
+import { TimelinePanel } from './Timeline';
 import { HistoryPanel, PropsPanel } from './Panels';
 import { AdjustPanel, BrushPanel, ColorPanel, ContextBar, Rail, selectTool, ToolBtn } from './Tools';
 import { view2d, View2D } from './View2D';
@@ -68,12 +69,13 @@ function BottomBar() {
     <ResNav />
     <button type="button" className="chip num" title="Changer la résolution" onClick={() => openDialog('resize')} data-testid="resolution">{f ? `${f.fw} × ${f.fh}` : size ? `${size.w} × ${size.h}` : '—'}{f && f.fw !== f.fh ? '' : f && !RESOLUTIONS.includes(f.fw) ? ' perso.' : ''}</button>
     <span className="what" title={p ?? ''}>{engine.res?.name}{face && ` · ${face.part && engine.model.kind !== 'block' ? face.part : { up: 'Dessus', down: 'Dessous', north: 'Nord', south: 'Sud', east: 'Est', west: 'Ouest' }[face.dir ?? 'up']}`}<small className="file">{p?.split('/').pop()}</small></span>
-    {f && f.count > 1 && <><Btn tip={s.playing ? 'Pause' : 'Lire l’animation'} className="sm" on={s.playing} onClick={() => { engine.tick = 0; setApp({ playing: !s.playing }); }}>{s.playing ? <Pause /> : <Play />}</Btn><span className="num mini">{f.index + 1}/{f.count}</span></>}
+    {f && f.count > 1 && <><Btn tip={s.playing ? 'Pause' : 'Lire l’animation'} className="sm" on={s.playing} onClick={() => { engine.tick = 0; setApp({ playing: !s.playing }); }}>{s.playing ? <Pause /> : <Play />}</Btn><button type="button" className={`chip num ${s.timeline ? 'on' : ''}`} title="Frise des images" aria-pressed={s.timeline} onClick={() => setApp({ timeline: !s.timeline })}>{f.index + 1}/{f.count}</button></>}
     <small data-testid="save-state" className={`save ${s.saving}`} role="status">{save} · {engine.rec?.version || 'sans version'}</small></div>
     <div className="glass pill">
     <button type="button" className={`chip cmp-btn ${s.compare ? 'on' : ''}`} aria-pressed={s.compare} title="Basculer entre la texture d’origine et la vôtre (C)" data-testid="compare" onClick={() => void engine.setCompare(!s.compare)}><SquareSplitHorizontal /> {s.compare ? 'Original' : 'Comparer'}</button>
     {s.view !== '2d' && <><Seg label="Mode 3D" value={s.mode3d} onChange={(mode3d) => setApp({ mode3d })} options={[['orbit', 'Orbiter', 'Orbiter : tourner le modèle'], ['paint', 'Peindre 3D', 'Peindre sur le modèle'], ...(engine.me ? [['model', 'Modeler', 'Choisir et déplacer les éléments'] as ['model', string, string]] : [])]} />
       <Btn tip={s.lockCam ? 'Déverrouiller la caméra' : 'Verrouiller la caméra : seuls les traits agissent'} className="sm" on={s.lockCam} onClick={() => setApp({ lockCam: !s.lockCam })}>{s.lockCam ? <Lock /> : <LockOpen />}</Btn>
+      <select className="views scene" aria-label="Scène" title="Blocs autour du modèle" value={s.scene} onChange={(e) => setApp({ scene: e.target.value as typeof s.scene })} hidden={engine.model.kind !== 'block' || !!engine.me}><option value="single">Bloc seul</option><option value="wall">Mur</option><option value="floor">Sol</option><option value="cube">Massif</option><option value="build">Construction</option></select>
       <select className="views" aria-label="Vue de la caméra" value="" onChange={(e) => { const v = e.target.value; if (v === 'persp') setApp({ ortho: !s.ortho }); else if (v.startsWith('t')) { const [dx, dy] = { tl: [-45, 0], tr: [45, 0], tu: [0, 15], td: [0, -15] }[v]!; view3d.turn(dx, dy); } else view3d.go(v as Preset); }}><option value="" disabled>Vue…</option><optgroup label="Caméra">{V.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</optgroup><optgroup label="Tourner par pas"><option value="tl">45° à gauche</option><option value="tr">45° à droite</option><option value="tu">15° vers le haut</option><option value="td">15° vers le bas</option></optgroup><option value="persp">{s.ortho ? 'Passer en perspective' : 'Passer en orthographique'}</option></select></>}
     {s.view !== '3d' && <><ToolBtn t="hand" /><ToolBtn t="zoom" /><Btn tip="Grille de pixels" className="sm" on={s.grid} onClick={() => setApp({ grid: !s.grid })}><Grid3x3 /></Btn><span className="num mini zoomv">{Math.round(view2d.scale * 100)} %</span></>}
     {s.view !== 'split' && <Btn tip="Vignette de l’autre vue" className="sm" on={s.pip} onClick={() => setApp({ pip: !s.pip })}><PictureInPicture2 /></Btn>}
@@ -155,6 +157,6 @@ function Workspace() {
         {s.compare && <div className="badge">Texture d’origine</div>}</div>
       <div className="ctx-wrap"><ContextBar /></div><BottomBar /></section>
     <TopBar /><Rail /><nav className="dock glass" aria-label="Outils"><LeftTools /><PaintTools /></nav>
-    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel showTab={showTab} />}<TouchMenu /><CtxMenu />{s.hideUi && <button type="button" className="glass showui" aria-label="Afficher l’interface" title="Afficher l’interface (Tab)" onClick={() => setApp({ hideUi: false })}><Minimize /></button>}{s.menu === 'adjust' && <AdjustPanel />}
+    {s.colorOpen && <ColorPanel />}{s.panelOpen && <SidePanel />}{s.brushOpen && <BrushPanel />}{s.menu === 'actions' && <ActionsPanel showTab={showTab} />}<TimelinePanel /><TouchMenu /><CtxMenu />{s.hideUi && <button type="button" className="glass showui" aria-label="Afficher l’interface" title="Afficher l’interface (Tab)" onClick={() => setApp({ hideUi: false })}><Minimize /></button>}{s.menu === 'adjust' && <AdjustPanel />}
   </div>;
 }

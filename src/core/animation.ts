@@ -61,3 +61,19 @@ export function editFrames(b: Buf, fh: number, op: 'duplicate' | 'remove' | 'bla
   order.forEach((s, i) => { if (s != null) writeRect(out, { x: 0, y: i * fh, w: b.w, h: fh }, readRect(b, { x: 0, y: s * fh, w: b.w, h: fh })); });
   return out;
 }
+/** Recompose la bande : `order` donne, pour chaque nouvelle image, l'ancienne (ou `null` pour une vide). */
+export function orderFrames(b: Buf, fh: number, order: (number | null)[]): Buf {
+  const out = newBuf(b.w, order.length * fh);
+  order.forEach((s, i) => { if (s != null) writeRect(out, { x: 0, y: i * fh, w: b.w, h: fh }, readRect(b, { x: 0, y: s * fh, w: b.w, h: fh })); });
+  return out;
+}
+const natural = (f: AnimMeta['frames']) => f.every((k, i) => k.index === i);
+/** Adapte la séquence de lecture après un changement de la bande, en gardant les durées propres à chaque image. */
+export function orderMeta(a: AnimMeta, order: (number | null)[], count: number): AnimMeta['frames'] {
+  if (!a.frames.length) return [];
+  if (natural(a.frames) && a.frames.length === count) return tidy(order.map((o, index) => ({ index, time: o == null ? undefined : a.frames[o].time })));
+  return a.frames.flatMap((f) => { const i = order.indexOf(f.index); return i < 0 ? [] : [{ ...f, index: i }]; });
+}
+/** Une séquence naturelle sans durée propre n'a pas besoin d'être écrite. */
+export const tidy = (f: AnimMeta['frames'], count = f.length): AnimMeta['frames'] => (natural(f) && f.length === count && f.every((k) => k.time == null) ? [] : f);
+export const sequence = (a: AnimMeta, count: number): AnimMeta['frames'] => (a.frames.length ? a.frames : Array.from({ length: count }, (_, index) => ({ index })));

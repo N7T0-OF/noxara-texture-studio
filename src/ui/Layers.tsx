@@ -42,7 +42,7 @@ function ResourceNode({ r }: { r: Resource }) {
   </div>;
 }
 export function FacePicker() {
-  useApp((s) => s.rev.model);
+  useApp((s) => s.rev.model + s.rev.sel);
   const face = useApp((s) => s.activeFace), m = engine.model, [all, setAll] = useState(false);
   const go = (i: number) => { engine.setTex(m.quads[i].tex, i); view3d.face(i); view2d.focus(); };
   const pick = (d: (typeof DIRS)[number]) => { const list = m.quads.map((q, i) => ({ q, i })).filter((e) => e.q.dir === d); return list.find((e) => e.i === face) ?? list[0]; };
@@ -57,6 +57,7 @@ export function FacePicker() {
       <button type="button" className={face == null ? 'on' : ''} aria-pressed={face == null} onClick={() => { setApp({ activeFace: null }); view3d.go('reset'); }}><Box /> Vue 3D</button>
       {DIRS.map((d) => { const e = pick(d); return <button key={d} type="button" disabled={!e} className={e && face != null && m.quads[face]?.dir === d ? 'on' : ''} aria-pressed={!!e && face != null && m.quads[face]?.dir === d} onClick={() => go(e.i)}>{DIR_LABEL[d]}</button>; })}
     </div>
+    {face != null && m.quads[face] && <div className="row"><button type="button" className="link" onClick={() => tools.copyFace(face)}>Copier la face</button>{tools.faceClip && <button type="button" className="link" onClick={() => tools.pasteFace(face)}>Coller ici</button>}</div>}
     {more && <button type="button" className="link" onClick={() => setAll(!all)}>{all ? 'Masquer' : 'Détailler'} les éléments du modèle</button>}
     {all && more && <select aria-label="Face d’un élément" value={face ?? ''} onChange={(e) => go(+e.target.value)}><option value="" disabled>Choisir…</option>{m.quads.map((q, i) => <option key={i} value={i}>{q.part} · {q.dir ? DIR_LABEL[q.dir] : ''} · {q.tex.split('/').pop()}</option>)}</select>}
   </div>;

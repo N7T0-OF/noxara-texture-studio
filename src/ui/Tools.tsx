@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowLeftRight, Blend, BoxSelect, Brush as BrushI, Check, Download, Eraser, FlipHorizontal2, FlipVertical2, Grid2x2, Hand, Lasso, Move, PaintBucket, Pencil, PenLine, Pipette, Plus, Pointer, Redo2, RotateCcw, RotateCw, Settings2, SprayCan, Star, Trash2, Undo2, Upload, WandSparkles, X, ZoomIn, Scaling, SquareSplitHorizontal, SquareSplitVertical, Sparkles } from 'lucide-react';
 import { coverage, parseBrushes, type Brush } from '../core/brush';
+import { PALETTES } from '../core/fx';
 import { NO_ADJUST, resizeBuf, type Adjust } from '../core/ops';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from '../core/pixels';
 import { engine } from '../state/engine';
 import { decodeImage, download, pickFiles } from '../state/io';
-import { brushKey, curBrush, isStroke, patchBrush, setApp, toast, useApp, type Tool } from '../state/store';
+import { brushKey, curBrush, isStroke, openDialog, patchBrush, setApp, toast, useApp, type Tool } from '../state/store';
 import { tools } from '../state/tools';
 import { utf8 } from '../core/zip';
 import { fingerPaints } from './gestures';
@@ -145,6 +146,7 @@ export function AdjustPanel() {
     <Slider label="Saturation" value={cur.sat} max={2} fmt={pc} onChange={(sat) => put({ sat })} />
     <Slider label="Luminosité" value={cur.bri} min={0.4} max={1.6} fmt={pc} onChange={(bri) => put({ bri })} />
     <Slider label="Contraste" value={cur.con} min={0.5} max={1.8} fmt={pc} onChange={(con) => put({ con })} />
+    <button type="button" className="act" data-testid="fx" onClick={() => { setApp({ menu: null }); openDialog('fx'); }}><Sparkles /> Atelier : palette, contour, raccord, motif…</button>
     <div className="row"><button type="button" className="act" disabled={!engine.adj} onClick={() => engine.setAdjust(null)}>Réinitialiser</button><button type="button" className="act sky" disabled={!engine.adj} onClick={() => engine.commitAdjust()}>Appliquer</button></div>
   </Floating>;
 }
@@ -190,7 +192,8 @@ function Palettes({ dot }: { dot: (c: string) => React.ReactNode }) {
   const lum = (h: string) => { const [r, g, c] = hexToRgb(h); return 0.3 * r + 0.59 * g + 0.11 * c; };
   const tex = [...n].sort((a, c) => c[1] - a[1]).slice(0, 24).map((e) => e[0]).sort((a, c) => lum(a) - lum(c)), has = s.palette.includes(s.primary);
   const row = (title: string, list: string[], action?: React.ReactNode) => <><h3>{title}{action}</h3><div className="pal">{list.length ? list.map(dot) : <small>Vide pour l’instant</small>}</div></>;
-  return <>{row('Dans cette texture', tex)}{row('Récentes', s.recent)}{row('Ma palette', s.palette, <button type="button" className="link" onClick={() => setApp({ palette: has ? s.palette.filter((c) => c !== s.primary) : [...s.palette, s.primary] })}>{has ? 'Retirer' : 'Ajouter'}</button>)}</>;
+  const load = async () => { const [f] = await pickFiles({ accept: '.hex,.gpl,.txt', multiple: false }); if (!f) return; const t = await f.file.text(), l = /GIMP/i.test(t) ? [...t.matchAll(/^\s*(\d+)\s+(\d+)\s+(\d+)/gm)].map((m) => rgbToHex(+m[1], +m[2], +m[3])) : [...t.matchAll(/#?\b([0-9a-f]{6})\b/gi)].map((m) => `#${m[1].toLowerCase()}`); if (!l.length) { toast('Aucune couleur trouvée dans ce fichier.', 'error'); return; } setApp({ palette: [...new Set([...s.palette, ...l])].slice(0, 256) }); toast(`${l.length} couleurs ajoutées à votre palette.`, 'ok'); };
+  return <>{row('Dans cette texture', tex, <button type="button" className="link" onClick={() => setApp({ palette: [...new Set([...s.palette, ...tex])] })}>Tout garder</button>)}{row('Récentes', s.recent)}{row('Ma palette', s.palette, <button type="button" className="link" onClick={() => setApp({ palette: has ? s.palette.filter((c) => c !== s.primary) : [...s.palette, s.primary] })}>{has ? 'Retirer' : 'Ajouter'}</button>)}<div className="row"><button type="button" className="link" onClick={() => void load()}>Importer</button><button type="button" className="link" disabled={!s.palette.length} onClick={() => download(new Blob([s.palette.map((c) => c.slice(1)).join('\n')]), 'palette.hex')}>Exporter</button><button type="button" className="link" disabled={!s.palette.length} onClick={() => setApp({ palette: [] })}>Vider</button></div>{PALETTES.map(([n, l]) => <div key={n}>{row(n, l)}</div>)}</>;
 }
 function Square({ hsv, put }: { hsv: Hsv; put: (h: Hsv) => void }) {
   const ref = useRef<HTMLDivElement>(null);

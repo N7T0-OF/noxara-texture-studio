@@ -15,6 +15,7 @@ import { bump, closeDialog, openDialog, setApp, toast, useApp } from '../state/s
 import { encodePNG } from '../core/png';
 import { Btn, BufThumb, Dialog, Select, Seg, Toggle } from './bits';
 import { drawFlat } from './thumbs';
+import { CompareDialog, FxDialog } from './Atelier';
 import { GesturesDialog } from './Actions';
 import { ApplyDialog, QuickDialog } from './Library';
 import { COMMANDS } from './commands';
@@ -190,6 +191,8 @@ export function Dialogs() {
     case 'texpick': return engine.me ? <TexPickDialog data={data as Parameters<typeof TexPickDialog>[0]['data']} /> : null;
     case 'newtex': return engine.me ? <NewTexDialog /> : null;
     case 'modeljson': return engine.me ? <ModelJsonDialog /> : null;
+    case 'fx': return engine.doc ? <FxDialog start={(data as undefined) ?? undefined} /> : null;
+    case 'compare': return engine.doc ? <CompareDialog /> : null;
     case 'quick': return engine.rec ? <QuickDialog commands={COMMANDS} /> : null;
     case 'apply': return <ApplyDialog keys={data as string[]} />;
     case 'version': return <VersionDialog v={data as VersionRec} />;

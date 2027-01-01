@@ -1,8 +1,9 @@
 import { fullRect, getPx, hexToRgb, rgbToHex, type Rect, type RGBA } from '../core/pixels';
 import { Stroke, walk2D } from '../core/stroke';
-import { combineSel, flipBuf, floodMask, gradientColor, invertSel, liftSelection, paintMask, polySel, rectSel, renderFloat, shiftBuf, type Float } from '../core/ops';
+import { tintBuf, combineSel, flipBuf, floodMask, gradientColor, invertSel, liftSelection, paintMask, polySel, rectSel, renderFloat, shiftBuf, type Float } from '../core/ops';
 import { addLayer, newMask } from '../core/layers';
-import { newBuf } from '../core/pixels';
+import { newBuf, type Buf } from '../core/pixels';
+import { grabFace, putFace } from '../core/face';
 import type { Quad, V3 } from '../core/model';
 import { walk3D, type Hit } from '../core/surface';
 import { dabRadius, type Brush } from '../core/brush';
@@ -17,7 +18,7 @@ export type Preview = { kind: 'rect' | 'lasso' | 'gradient'; pts: Pt[] } | null;
 const pressureOf = (i: Info) => (i.type === 'pen' ? Math.pow(Math.min(1, Math.max(0.01, i.pressure)), app().pressureCurve) : 1);
 const rgba = (hex: string): RGBA => [...hexToRgb(hex), 255];
 /** Couleur à écrire pour que le jeu, une fois sa teinte appliquée, montre celle choisie. */
-const raw = (hex: string, path: string): RGBA => { const c = rgba(hex), t = engine.tintOf(path); if (t) for (let i = 0; i < 3; i++) c[i] = Math.min(255, Math.round(c[i] / t[i])); return c; };
+export const rawColor = (hex: string, path: string): RGBA => { const c = rgba(hex), t = engine.tintOf(path); if (t) for (let i = 0; i < 3; i++) c[i] = Math.min(255, Math.round(c[i] / t[i])); return c; };
 /** Vrai si aucune valeur de texture ne peut donner cette couleur sous la teinte du biome. */
 export const outOfTint = (hex: string, t: [number, number, number]) => hexToRgb(hex).some((v, i) => v / t[i] > 257);
 
@@ -205,7 +206,7 @@ class Tools {
     const t = engine.paintTarget(path), s = app();
     if (typeof t === 'string') { this.warned = ''; this.complain(t, path); return; }
     const m = floodMask(this.sample(path), Math.floor(p.x), Math.floor(p.y), s.tolerance, s.contiguous, clip);
-    const sel = engine.sel?.mask, before = t.buf.data.slice(), c = t.isMask ? rgba(s.primary) : raw(s.primary, path);
+    const sel = engine.sel?.mask, before = t.buf.data.slice(), c = t.isMask ? rgba(s.primary) : rawColor(s.primary, path);
     c[3] = curBrush().opacity * 255;
     paintMask(t.buf, (k) => (sel ? Math.min(m[k], sel[k]) : m[k]), () => [...c], clip, t.alphaLock, t.isMask);
     engine.patchFrom('Remplissage', path, t.buf, before);
@@ -215,7 +216,7 @@ class Tools {
     const t = engine.paintTarget(path), s = app();
     if (typeof t === 'string') { this.warned = ''; this.complain(t, path); return; }
     if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return;
-    const c0 = raw(s.primary, path), c1: RGBA = s.gradTo === 'transparent' ? [c0[0], c0[1], c0[2], 0] : raw(s.secondary, path);
+    const c0 = rawColor(s.primary, path), c1: RGBA = s.gradTo === 'transparent' ? [c0[0], c0[1], c0[2], 0] : rawColor(s.secondary, path);
     const g = gradientColor([a.x, a.y], [b.x, b.y], c0, c1, s.gradKind, s.gradDither), sel = engine.sel?.mask, before = t.buf.data.slice();
     paintMask(t.buf, (k) => (sel ? sel[k] : 255), g, this.clip, t.alphaLock, t.isMask);
     engine.patchFrom('Dégradé', path, t.buf, before);
@@ -269,7 +270,7 @@ class Tools {
   fillSelection() {
     const t = this.activeBuf();
     if (!t) return;
-    const before = t.buf.data.slice(), m = engine.sel?.mask, c = raw(app().primary, engine.tex!);
+    const before = t.buf.data.slice(), m = engine.sel?.mask, c = rawColor(app().primary, engine.tex!);
     paintMask(t.buf, (k) => (m ? m[k] : 255), () => [...c], engine.region(engine.tex!), t.alphaLock, t.isMask);
     engine.patchFrom('Remplissage', engine.tex!, t.buf, before);
   }
@@ -283,6 +284,15 @@ class Tools {
     b.data.set(renderFloat(p, fullRect(b)).data);
     engine.clipboard = b;
     toast('Copié. Collez sur n’importe quelle texture.', 'ok');
+  }
+  /** Copie une face telle qu'on la voit, pour la poser sur une autre, même d'un autre bloc. */
+  faceClip: Buf | null = null;
+  copyFace(i: number) { const q = engine.model.quads[i], b = q && engine.display(q.tex), f = q && engine.texInfo(q.tex); if (!b || !f) return; const t = engine.tintOf(q.tex); this.faceClip = grabFace(q, t ? tintBuf(b, t) : b, f); bump('sel'); toast('Face copiée. Choisissez une autre face pour la coller.', 'ok'); }
+  pasteFace(i: number) {
+    const q = engine.model.quads[i], f = q && engine.texInfo(q.tex), c = this.faceClip;
+    if (!q || !f || !c) return;
+    const t = engine.tintOf(q.tex), img = t ? tintBuf(c, t.map((v) => 1 / v) as [number, number, number]) : c;
+    engine.edit('Face collée', q.tex, (d) => { const o = newBuf(d.w, d.h); putFace(q, img, o, f); const top = { ...d, activeId: [...d.layers].reverse().find((l) => !l.parent)!.id }, a = addLayer(top, { name: 'Face collée', buf: o }); return { layers: a.layers, activeId: a.id, editMask: false }; });
   }
   cut() { this.copy(); this.clear('Couper'); }
   async paste() { if (engine.clipboard && engine.tex) await imageToLayer(engine.tex, engine.clipboard, 'Collage'); }
